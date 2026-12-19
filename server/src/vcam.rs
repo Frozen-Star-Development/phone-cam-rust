@@ -111,12 +111,31 @@ impl VCam {
         }
 
         let name = wide(VIDEO_NAME);
-        // если очередь уже создана другим процессом — канал занят
+        // очередь уже существует: если старый писатель закрылся штатно
+        // (STOPPING), ждём, пока читатели освободят секцию (фильтр OBS/Discord
+        // перезакроет её сам); иначе канал реально занят (например, камерой OBS)
         unsafe {
-            let existing = OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr());
-            if !existing.is_null() {
-                CloseHandle(existing);
-                return Err("virtual camera output could not be started".to_string());
+            for _ in 0..15 {
+                let existing = OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr());
+                if existing.is_null() {
+                    break;
+                }
+                let qstate = {
+                    let view = MapViewOfFile(existing, FILE_MAP_READ, 0, 0, 0);
+                    let s = if !view.is_null() {
+                        let s = ptr::read_volatile(&(*(view as *const QueueHeader)).state);
+                        UnmapViewOfFile(view);
+                        s
+                    } else {
+                        0
+                    };
+                    CloseHandle(existing);
+                    s
+                };
+                if qstate != STATE_STOPPING {
+                    return Err("virtual camera output could not be started".to_string());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(300));
             }
         }
 

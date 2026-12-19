@@ -352,6 +352,13 @@ async fn socket_handler(mut socket: WebSocket, st: AppState) {
                                     persist_settings(|s| s.cam_aspect = a.to_string());
                                     // маркер + код выхода: лончер перезапустит сервер
                                     let _ = std::fs::write(common::restart_marker_path(), a.as_bytes());
+                                    // закрыть очередь виртуальной камеры ЧИСТО (STOPPING):
+                                    // фильтр OBS/Discord увидит это состояние, закроет
+                                    // старое отображение и сам откроет очередь нового
+                                    // сервера — картинка не пропадёт
+                                    if let Some(mut v) = st.vcam.lock().unwrap().take() {
+                                        v.close();
+                                    }
                                     crate::log(&format!(
                                         "запрошен формат камеры {}: перезапуск сервера",
                                         a

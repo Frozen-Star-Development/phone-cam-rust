@@ -72,7 +72,7 @@ async fn main() {
         start: Instant::now(),
     };
 
-    let st = state::new(cfg.cam_w, cfg.cam_h).with_cfg(cfg.clone());
+    let mut st = state::new(cfg.cam_w, cfg.cam_h).with_cfg(cfg.clone());
 
     // заглушка «камера не подключена»
     let (ph_rgb, ph_jpeg) = placeholder::make(cfg.cam_w, cfg.cam_h);
@@ -100,6 +100,9 @@ async fn main() {
             }
         }
     }
+
+    // ссылка на камеру для корректного закрытия очереди при перезапуске
+    st.vcam = vcam.clone();
 
     // цикл отправки кадров на виртуальную камеру
     {

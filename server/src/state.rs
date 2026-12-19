@@ -63,6 +63,10 @@ pub struct AppState {
     /// нескольких вкладках/устройствах превью и статистика «скачут»).
     /// Канал закрывается при отключении клиента.
     pub clients: Arc<Mutex<Vec<(u64, tokio::sync::mpsc::UnboundedSender<String>)>>>,
+    /// Виртуальная камера: нужна, чтобы при перезапуске по запросу формата
+    /// корректно закрыть очередь (состояние STOPPING) — иначе фильтр OBS/Discord
+    /// остаётся с мёртвым отображением и картинка пропадает.
+    pub vcam: Arc<Mutex<Option<crate::vcam::VCam>>>,
 }
 
 pub fn new(cam_w: u32, cam_h: u32) -> AppState {
@@ -96,6 +100,7 @@ pub fn new(cam_w: u32, cam_h: u32) -> AppState {
         jpeg_q_ms: Arc::new(AtomicU32::new(700)),
         next_client_id: Arc::new(AtomicU64::new(0)),
         clients: Arc::new(Mutex::new(Vec::new())),
+        vcam: Arc::new(Mutex::new(None)),
         cfg: Config {
             cam_w,
             cam_h,
