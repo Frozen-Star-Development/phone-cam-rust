@@ -30,6 +30,13 @@
   .stop { background:#2a313b; color:#ff8080; }
   .stats { font-size:13px; color:#9aa1ab; display:flex; gap:16px; flex-wrap:wrap; }
   .hint { font-size:12.5px; color:#f5b942; line-height:1.45; }
+  .camveil { position:absolute; inset:0; display:none; flex-direction:column; gap:14px;
+             align-items:center; justify-content:center; background:rgba(10,12,16,.85);
+             color:#9aa1ab; font-size:14px; z-index:5; }
+  .camveil.show { display:flex; }
+  .spinner { width:36px; height:36px; border:4px solid #2c333d; border-top-color:#3ddc84;
+             border-radius:50%; animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
   .banner { background:#2b2313; border:1px solid #f5b942; border-radius:12px; padding:14px 16px; font-size:14px; line-height:1.5; }
   .banner b { color:#f5b942; }
   .banner button { margin-top:10px; width:100%; background:#f5b942; color:#221a05; }
@@ -56,26 +63,18 @@
   <div class="video-wrap">
     <video id="video" autoplay playsinline muted></video>
     <div class="placeholder" id="placeholder">Нажми «Запустить камеру»<br>и разреши доступ к камере</div>
+    <div class="camveil" id="camveil">
+      <div class="spinner"></div>
+      <div id="veilText">Запуск камеры на ПК...</div>
+    </div>
   </div>
   <div class="controls">
     <button class="primary" id="btnStart">Запустить камеру</button>
-    <button class="primary" id="btnSave" style="display:none">Сохранить настройки</button>
     <button class="stop" id="btnStop" style="display:none">Остановить</button>
     <div class="row"><label>Камера</label>
       <select id="facing">
         <option value="environment" selected>Задняя (основная)</option>
         <option value="user">Передняя (селфи)</option>
-      </select>
-    </div>
-    <div class="row"><label>Разрешение</label>
-      <select id="res">
-        <option value="3840x2160">4K 2160p (максимум)</option>
-        <option value="2560x1440">2K 1440p</option>
-        <option value="1920x1080">1080p Full HD</option>
-        <option value="1280x720" selected>720p HD</option>
-        <option value="960x540">540p</option>
-        <option value="640x480">480p</option>
-        <option value="640x360">360p (самое быстрое)</option>
       </select>
     </div>
     <div class="row"><label>Формат</label>
@@ -86,16 +85,15 @@
         <option value="9:16">9:16 вертикальный</option>
       </select>
     </div>
-    <div class="row"><label>Качество</label>
-      <select id="quality">
-        <option value="low">Низкое — быстрее</option>
-        <option value="medium" selected>Среднее — баланс</option>
-        <option value="high">Высокое — лучшее</option>
-      </select>
+    <div class="row"><label>Разрешение</label>
+      <select id="res"></select>
     </div>
     <div class="row"><label>Кадров/сек</label>
-      <input type="range" id="fps" min="5" max="30" value="20">
-      <span id="fpsVal" style="min-width:28px;text-align:right">20</span>
+      <select id="fps">
+        <option value="10">10 — экономнее</option>
+        <option value="20" selected>20 — оптимально</option>
+        <option value="30">30 — плавно</option>
+      </select>
     </div>
     <div class="stats">
       <span>отправлено: <b id="sentFps">0</b> к/с</span>
@@ -112,35 +110,51 @@ const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { 
 let ws = null, stream = null, running = false, timer = null, sentCount = 0, httpsPort = 8443;
 let encEma = 0; // EMA времени кодирования кадра (мс)
 let camW = 1280, camH = 720; // разрешение камеры из /config — кодируем не крупнее него
-let jpegQ = 0.7; // качество JPEG потока — из настроек ПК (/config)
+const jpegQ = 0.7; // качество JPEG потока (фиксированное)
 let clockOffset = 0; // часы сервера минус часы телефона (мс), из sync-рукопожатия
-let firstCfg = true;
 let hintTimer = null;
 
-// настройки камеры с сервера: разрешение, качество, формат. Перечитываем
-// периодически и при переподключении — телефон всегда следует за камерой,
-// даже если настройки изменили на ПК (иначе несоответствие форматов)
+// разрешения захвата/камеры под каждый формат (та же таблица, что на сервере)
+const RES_OPTIONS = {
+  '16:9': ['1280x720', '1920x1080', '2560x1440', '3840x2160'],
+  '4:3': ['640x480', '1024x768', '1280x960', '1600x1200'],
+  '1:1': ['720x720', '1080x1080', '1440x1440'],
+  '9:16': ['720x1280', '1080x1920', '1440x2560'],
+};
+
+// наполнить дропдаун разрешений под формат (текущее значение сохраняем,
+// если оно есть в новом списке)
+function fillRes(aspect) {
+  const sel = $('res');
+  const cur = sel.value;
+  sel.innerHTML = '';
+  for (const r of (RES_OPTIONS[aspect] || RES_OPTIONS['16:9'])) {
+    const o = document.createElement('option');
+    o.value = r;
+    o.textContent = r;
+    sel.appendChild(o);
+  }
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+}
+fillRes('16:9');
+
+// настройки камеры с сервера (источник истины): формат/разрешение/FPS.
+// Перечитываем периодически и при переподключении — телефон всегда следует
+// за камерой на ПК
 function loadConfig() {
   return fetch('/config').then(r => r.json()).then(c => {
     const [w, h] = String(c.resolution || '').split('x').map(Number);
     if (w > 0 && h > 0) { camW = w; camH = h; }
-    if (typeof c.quality === 'number' && c.quality >= 0.3 && c.quality <= 0.95) jpegQ = c.quality;
-    const qk = String(c.quality_key || '');
-    if (qk && [...$('quality').options].some(o => o.value === qk)) $('quality').value = qk;
     const ak = String(c.aspect || '');
-    if (ak && [...$('aspect').options].some(o => o.value === ak)) $('aspect').value = ak;
-    if (firstCfg) {
-      firstCfg = false;
-      // разрешение захвата — автоматически не меньше разрешения камеры,
-      // чтобы сервер не масштабировать кадр вверх (options отсорты от больших к малым)
-      const shortSide = Math.min(camW, camH);
-      let pick = null;
-      for (const o of $('res').options) {
-        const [ow, oh] = o.value.split('x').map(Number);
-        if (Math.min(ow, oh) >= shortSide) pick = o.value;
-      }
-      if (pick) $('res').value = pick;
+    if (ak && [...$('aspect').options].some(o => o.value === ak) && $('aspect').value !== ak) {
+      $('aspect').value = ak;
+      fillRes(ak);
     }
+    const rv = String(c.resolution || '');
+    if ([...$('res').options].some(o => o.value === rv)) $('res').value = rv;
+    const fv = String(c.fps || '');
+    if ([...$('fps').options].some(o => o.value === fv)) $('fps').value = fv;
+    savedFps = Number($('fps').value);
   }).catch(() => {});
 }
 loadConfig();
@@ -152,14 +166,44 @@ function showHint(t) {
   hintTimer = setTimeout(() => { $('hint').textContent = ''; }, 6000);
 }
 
-// команды настроек на сервер (quality — на лету, aspect — с перезапуском камеры)
-function sendCmd(obj, hint) {
-  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
-  showHint(hint);
+// отправить настройки камеры на сервер: формат + разрешение + FPS.
+// Параметры фиксируются на старте, поэтому камера на ПК перезапускается
+// (пара секунд) — пока она не работает, показываем крутящийся круг
+function sendSettings() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) {
+    showHint('Нет соединения с ПК — настройки применятся после подключения.');
+    return;
+  }
+  ws.send(JSON.stringify({
+    set_settings: {
+      aspect: $('aspect').value,
+      res: $('res').value,
+      fps: Number($('fps').value),
+    },
+  }));
+  savedFps = Number($('fps').value);
+  showHint('Применяю настройки — камера на ПК перезапускается. Если картинка в Discord/OBS искажается — перевыбери «Phone Cam» в настройках камеры.');
+  pollStatus();
 }
-// настройки, с которых запущен поток; при изменении элементов управления
-// появляется кнопка «Сохранить настройки» (применяется без остановки передачи)
-let curFacing = 'environment', curRes = '1280x720', savedFps = 20, pending = false;
+
+// вуаль «камера на ПК не запущена»: опрос /status (как индикатор на ПК)
+function pollStatus() {
+  return fetch('/status').then(r => r.json()).then(s => {
+    if (s.cam_active) {
+      $('camveil').classList.remove('show');
+    } else {
+      $('veilText').textContent = 'Запуск камеры на ПК...';
+      $('camveil').classList.add('show');
+    }
+  }).catch(() => {
+    $('veilText').textContent = 'Соединение с ПК...';
+    $('camveil').classList.add('show');
+  });
+}
+pollStatus();
+setInterval(pollStatus, 2000);
+
+let savedFps = 20;
 
 function showError(msg) {
   const box = $('errbox');
@@ -229,8 +273,7 @@ async function startCamera() {
   $('btnStart').style.display = 'none';
   $('btnStop').style.display = 'block';
   running = true;
-  curFacing = facing; curRes = $('res').value; savedFps = Number($('fps').value);
-  pending = false; $('btnSave').style.display = 'none';
+  savedFps = Number($('fps').value);
   connect();
   loop();
 }
@@ -243,7 +286,6 @@ function stopCamera() {
   $('placeholder').style.display = 'flex';
   $('btnStart').style.display = 'block';
   $('btnStop').style.display = 'none';
-  pending = false; $('btnSave').style.display = 'none';
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   setStatus('остановлено');
 }
@@ -293,18 +335,11 @@ function schedule(t0) {
   timer = setTimeout(loop, delay);
 }
 
-// есть ли несохранённые изменения камеры/разрешения/fps
-function checkPending() {
-  pending = running && ($('facing').value !== curFacing || $('res').value !== curRes || Number($('fps').value) !== savedFps);
-  $('btnSave').style.display = pending ? 'block' : 'none';
-}
-
-// применяем настройки, пока камера уже передаёт: websocket не рвём,
-// захватываем поток заново с новыми параметрами
-async function applySettings() {
+// переключение камеры: перезахват локально (настройки сервера не трогает)
+async function applyFacing() {
+  if (!running || !navigator.mediaDevices) return;
   const facing = $('facing').value;
   const [w, h] = $('res').value.split('x').map(Number);
-  savedFps = Number($('fps').value);
   const newStream = await navigator.mediaDevices.getUserMedia({
     video: { facingMode: facing, width: { ideal: w }, height: { ideal: h } },
     audio: false
@@ -313,22 +348,16 @@ async function applySettings() {
   stream = newStream;
   video.srcObject = stream;
   await video.play();
-  curFacing = facing; curRes = $('res').value;
-  pending = false; $('btnSave').style.display = 'none';
-  $('hint').textContent = 'Настройки применены — передача продолжается без разрыва.';
-  setTimeout(() => { if (!pending) $('hint').textContent = ''; }, 4000);
+  $('hint').textContent = 'Камера переключена.';
+  setTimeout(() => { $('hint').textContent = ''; }, 4000);
 }
 
 $('btnStart').onclick = () => startCamera().catch(e => showError('Не удалось запустить камеру: ' + (e && e.message ? e.message : e)));
-$('btnSave').onclick = () => applySettings().catch(e => showError('Не удалось применить настройки: ' + (e && e.message ? e.message : e)));
 $('btnStop').onclick = stopCamera;
-$('fps').oninput = () => { $('fpsVal').textContent = $('fps').value; checkPending(); };
-$('facing').onchange = checkPending;
-$('res').onchange = checkPending;
-$('aspect').onchange = () => sendCmd({ set_aspect: $('aspect').value },
-  'Формат применится после перезапуска камеры — страница обновится сама через пару секунд.');
-$('quality').onchange = () => sendCmd({ set_quality: $('quality').value },
-  'Качество применено без перезапуска.');
+$('facing').onchange = () => applyFacing().catch(e => showError('Не удалось переключить камеру: ' + (e && e.message ? e.message : e)));
+$('aspect').onchange = () => { fillRes($('aspect').value); sendSettings(); applyFacing().catch(() => {}); };
+$('res').onchange = () => { sendSettings(); applyFacing().catch(() => {}); };
+$('fps').onchange = sendSettings;
 
 setInterval(() => {
   $('sentFps').textContent = sentCount;

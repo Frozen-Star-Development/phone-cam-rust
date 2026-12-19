@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use common::loc;
 use common::win;
 use common::{
-    local_appdata, exe_dir, Settings, cam_dims, cam_jpeg_q, ASPECTS, QUALITIES, CAM_NAME, CLSID,
+    local_appdata, exe_dir, Settings, CAM_NAME, CLSID,
     CATEGORY_VIDEO_IN, COFFEE_URL, HTTP_PORT, HTTPS_PORT, RESTART_CODE, RUN_VALUE_NAME,
     SERVER_EXE, TARGET_DIR_NAME,
 };
@@ -225,8 +225,6 @@ struct Draft {
     minimize_to_tray: bool,
     auto_start_server: bool,
     language: String,
-    cam_aspect: String,
-    cam_quality: String,
 }
 
 impl Draft {
@@ -237,8 +235,6 @@ impl Draft {
             minimize_to_tray: s.minimize_to_tray,
             auto_start_server: s.auto_start_server,
             language: s.language.clone(),
-            cam_aspect: s.cam_aspect.clone(),
-            cam_quality: s.cam_quality.clone(),
         }
     }
 }
@@ -342,15 +338,11 @@ fn clear_connection_info(st: &mut UiState) {
 
 // ---------- управление сервером ----------
 
-// разрешение и JPEG-качество виртуальной камеры из текущих настроек
-fn cam_dims_snapshot(state: &Arc<Mutex<UiState>>) -> (u32, u32) {
+// параметры виртуальной камеры из текущих настроек (задаются с телефона)
+fn cam_params_snapshot(state: &Arc<Mutex<UiState>>) -> (u32, u32, u32) {
     let st = state.lock().unwrap();
-    cam_dims(&st.settings.cam_aspect, &st.settings.cam_quality)
-}
-
-fn cam_jpeg_q_snapshot(state: &Arc<Mutex<UiState>>) -> f64 {
-    let st = state.lock().unwrap();
-    cam_jpeg_q(&st.settings.cam_quality)
+    let (w, h) = common::parse_res(&st.settings.cam_res).unwrap_or((1280, 720));
+    (w, h, st.settings.cam_fps)
 }
 
 fn start_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, base_dir: &Path, target: &Path) {
@@ -400,14 +392,13 @@ fn start_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, base_dir: &Pat
         let port_busy = port_in_use(HTTP_PORT) || port_in_use(HTTPS_PORT);
         if !port_busy {
             let _ = std::fs::create_dir_all(&target2);
-            // параметры виртуальной камеры — из settings.json (Resolution/качество)
-            let (cw, ch) = cam_dims_snapshot(&state2);
-            let jq = cam_jpeg_q_snapshot(&state2);
+            // параметры виртуальной камеры — из settings.json (их задаёт телефон)
+            let (cw, ch, cfps) = cam_params_snapshot(&state2);
             let child = std::process::Command::new(&server_exe2)
                 .current_dir(&base2)
                 .env("CAM_W", cw.to_string())
                 .env("CAM_H", ch.to_string())
-                .env("CAM_JPEG_Q", jq.to_string())
+                .env("CAM_FPS", cfps.to_string())
                 .creation_flags(CREATE_NO_WINDOW)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
@@ -511,15 +502,6 @@ fn stop_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, interactive: bo
 }
 
 // ---------- опрос сервера ----------
-
-// ключ перевода для уровня качества
-fn quality_key(q: &str) -> &'static str {
-    match q {
-        "low" => "q_low",
-        "high" => "q_high",
-        _ => "q_medium",
-    }
-}
 
 fn format_fps(v: f64) -> String {
     if v >= 10.0 {
@@ -1232,25 +1214,17 @@ impl App {
         {
             let mut st = self.state.lock().unwrap();
             let was_running = st.server_pid.map(win::pid_alive).unwrap_or(false);
-            // формат/качество камеры «зашиваются» при старте сервера —
-            // при изменении и работающем сервере перезапускаем его
-            let cam_changed = st.settings.cam_aspect != d.cam_aspect
-                || st.settings.cam_quality != d.cam_quality;
             st.settings.auto_start = d.auto_start;
             st.settings.start_minimized = d.start_minimized;
             st.settings.minimize_to_tray = d.minimize_to_tray;
             st.settings.auto_start_server = d.auto_start_server;
             st.settings.language = d.language.clone();
-            st.settings.cam_aspect = d.cam_aspect.clone();
-            st.settings.cam_quality = d.cam_quality.clone();
             let sp = self.target.join("settings.json");
             let _ = st.settings.save(&sp);
             auto = st.settings.auto_start;
-            restart_pid = if cam_changed && was_running {
-                st.server_pid.take()
-            } else {
-                None
-            };
+            // параметры камеры задаются с телефона — здесь перезапуск не нужен
+            let _ = was_running;
+            restart_pid = None;
             append_log(
                 &mut st,
                 if auto { "log_saved_auto" } else { "log_saved" },
@@ -1506,7 +1480,7 @@ impl eframe::App for App {
                         StrokeKind::Inside,
                     );
                     let panel =
-                        Rect::from_min_size(egui::pos2(120.0, 88.0), Vec2::new(460.0, 358.0));
+                        Rect::from_min_size(egui::pos2(120.0, 88.0), Vec2::new(460.0, 262.0));
                     ui.painter().rect(
                         panel.shrink(0.5),
                         CornerRadius::same(10),
@@ -1560,78 +1534,12 @@ impl eframe::App for App {
                                 })
                         },
                     );
-                    // --- секция виртуальной камеры ---
-                    ui.painter().line_segment(
-                        [
-                            Pos2::new(panel.min.x + 16.0, panel.min.y + 170.0),
-                            Pos2::new(panel.min.x + 444.0, panel.min.y + 170.0),
-                        ],
-                        Stroke::new(1.0, PANEL_BORDER),
-                    );
-                    ui.painter().text(
-                        Pos2::new(panel.min.x + 16.0, panel.min.y + 194.0),
-                        Align2::LEFT_CENTER,
-                        loc::t(&dlg_lang, "set_cam_format"),
-                        font(13.0, false),
-                        GRAY,
-                    );
-                    let (dw, dh) = cam_dims(&d.cam_aspect, &d.cam_quality);
+                    // --- секция камеры убрана: формат/разрешение/FPS задаются
+                    // на странице телефона, ПК следует за ними ---
                     let _ = ui.scope_builder(
                         egui::UiBuilder::new()
                             .max_rect(Rect::from_min_size(
-                                panel.min + Vec2::new(140.0, 180.0),
-                                Vec2::new(240.0, 26.0),
-                            ))
-                            .layout(egui::Layout::top_down(egui::Align::LEFT)),
-                        |ui: &mut egui::Ui| {
-                            egui::ComboBox::from_id_salt("dlg_aspect")
-                                .selected_text(format!("{} · {}×{}", d.cam_aspect, dw, dh))
-                                .show_ui(ui, |ui: &mut egui::Ui| {
-                                    for a in ASPECTS {
-                                        ui.selectable_value(&mut d.cam_aspect, a.to_string(), a);
-                                    }
-                                })
-                        },
-                    );
-                    ui.painter().text(
-                        Pos2::new(panel.min.x + 16.0, panel.min.y + 228.0),
-                        Align2::LEFT_CENTER,
-                        loc::t(&dlg_lang, "set_cam_quality"),
-                        font(13.0, false),
-                        GRAY,
-                    );
-                    let _ = ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(Rect::from_min_size(
-                                panel.min + Vec2::new(140.0, 214.0),
-                                Vec2::new(240.0, 26.0),
-                            ))
-                            .layout(egui::Layout::top_down(egui::Align::LEFT)),
-                        |ui: &mut egui::Ui| {
-                            egui::ComboBox::from_id_salt("dlg_quality")
-                                .selected_text(loc::t(&dlg_lang, quality_key(&d.cam_quality)))
-                                .show_ui(ui, |ui: &mut egui::Ui| {
-                                    for q in QUALITIES {
-                                        ui.selectable_value(
-                                            &mut d.cam_quality,
-                                            q.to_string(),
-                                            loc::t(&dlg_lang, quality_key(q)),
-                                        );
-                                    }
-                                })
-                        },
-                    );
-                    ui.painter().text(
-                        Pos2::new(panel.min.x + 16.0, panel.min.y + 252.0),
-                        Align2::LEFT_CENTER,
-                        loc::t(&dlg_lang, "set_cam_restart"),
-                        font(11.0, false),
-                        GRAY,
-                    );
-                    let _ = ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(Rect::from_min_size(
-                                panel.min + Vec2::new(16.0, 268.0),
+                                panel.min + Vec2::new(16.0, 170.0),
                                 Vec2::new(428.0, 44.0),
                             ))
                             .layout(egui::Layout::top_down(egui::Align::LEFT)),
@@ -1647,7 +1555,7 @@ impl eframe::App for App {
                         },
                     );
                     ui.put(
-                        Rect::from_min_size(panel.min + Vec2::new(276.0, 318.0), Vec2::new(84.0, 28.0)),
+                        Rect::from_min_size(panel.min + Vec2::new(276.0, 222.0), Vec2::new(84.0, 28.0)),
                         |ui: &mut egui::Ui| {
                             let r = dark_button(ui, loc::t(&dlg_lang, "btn_save").as_str(), None);
                             if r.clicked() {
@@ -1657,7 +1565,7 @@ impl eframe::App for App {
                         },
                     );
                     ui.put(
-                        Rect::from_min_size(panel.min + Vec2::new(364.0, 318.0), Vec2::new(80.0, 28.0)),
+                        Rect::from_min_size(panel.min + Vec2::new(364.0, 222.0), Vec2::new(80.0, 28.0)),
                         |ui: &mut egui::Ui| {
                             let r = dark_button(ui, loc::t(&dlg_lang, "btn_cancel").as_str(), None);
                             if r.clicked() {

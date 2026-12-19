@@ -13,8 +13,8 @@ use serde_json::{json, Map, Value};
 use tokio_stream::StreamExt as _;
 
 use common::{
-    Settings, ASPECTS, QUALITIES, RESTART_CODE, TARGET_DIR_NAME, aspect_of, cam_jpeg_q,
-    local_appdata,
+    Settings, ASPECTS, FPS_OPTIONS, RESTART_CODE, TARGET_DIR_NAME, aspect_of, default_res,
+    parse_res, res_ratio, local_appdata,
 };
 
 use crate::state::{handle_frame, AppState};
@@ -111,14 +111,12 @@ async fn status(State(st): State<AppState>) -> Response {
 }
 
 async fn config(State(st): State<AppState>) -> Response {
-    let qms = st.jpeg_q_ms.load(Ordering::Relaxed);
     let body = json!({
         "http_port": st.cfg.port,
         "https_port": st.cfg.https_port,
         "resolution": format!("{}x{}", st.cfg.cam_w, st.cfg.cam_h),
         "fps": st.cfg.cam_fps,
-        "quality": (qms as f64) / 1000.0,
-        "quality_key": quality_key_of(qms),
+        "quality": st.cfg.jpeg_q,
         "aspect": aspect_of(st.cfg.cam_w, st.cfg.cam_h),
     });
     (
@@ -126,17 +124,6 @@ async fn config(State(st): State<AppState>) -> Response {
         Body::from(body.to_string()),
     )
         .into_response()
-}
-
-/// Ключ уровня качества по thousandths (500 -> low, 700 -> medium, 850 -> high).
-fn quality_key_of(qms: u32) -> &'static str {
-    if qms <= 600 {
-        "low"
-    } else if qms <= 800 {
-        "medium"
-    } else {
-        "high"
-    }
 }
 
 /// Сохранить одно поле settings.json (изменения с телефона должны пережить
@@ -336,34 +323,71 @@ async fn socket_handler(mut socket: WebSocket, st: AppState) {
                                 });
                                 let _ = socket.send(Message::Text(reply.to_string().into())).await;
                             }
-                            // качество применяется на лету, без перезапуска
-                            if let Some(q) = v.get("set_quality").and_then(|x| x.as_str()) {
-                                if QUALITIES.contains(&q) {
-                                    st.jpeg_q_ms
-                                        .store((cam_jpeg_q(q) * 1000.0).round() as u32, Ordering::Relaxed);
-                                    persist_settings(|s| s.cam_quality = q.to_string());
-                                }
-                            }
-                            // формат фиксируется на старте сервера: сохраняем в settings.json
-                            // и просим лончер перезапуск (код выхода RESTART_CODE)
-                            if let Some(a) = v.get("set_aspect").and_then(|x| x.as_str()) {
-                                let cur = aspect_of(st.cfg.cam_w, st.cfg.cam_h);
-                                if ASPECTS.contains(&a) && a != cur {
-                                    persist_settings(|s| s.cam_aspect = a.to_string());
-                                    // маркер + код выхода: лончер перезапустит сервер
-                                    let _ = std::fs::write(common::restart_marker_path(), a.as_bytes());
-                                    // закрыть очередь виртуальной камеры ЧИСТО (STOPPING):
-                                    // фильтр OBS/Discord увидит это состояние, закроет
-                                    // старое отображение и сам откроет очередь нового
-                                    // сервера — картинка не пропадёт
-                                    if let Some(mut v) = st.vcam.lock().unwrap().take() {
-                                        v.close();
+                            // Настройки камеры с телефона: формат + разрешение + FPS.
+                            // Они фиксируются на старте сервера, поэтому сохраняем в
+                            // settings.json и просим лончер перезапуск (маркер + код
+                            // выхода RESTART_CODE).
+                            if let Some(s2) = v.get("set_settings").and_then(|x| x.as_object()) {
+                                let cur_aspect = aspect_of(st.cfg.cam_w, st.cfg.cam_h);
+                                let aspect = s2
+                                    .get("aspect")
+                                    .and_then(|x| x.as_str())
+                                    .unwrap_or(cur_aspect);
+                                if ASPECTS.contains(&aspect) {
+                                    let fps = s2
+                                        .get("fps")
+                                        .and_then(|x| x.as_u64())
+                                        .unwrap_or(st.cfg.cam_fps as u64) as u32;
+                                    if FPS_OPTIONS.contains(&fps) {
+                                        let target = match aspect {
+                                            "4:3" => 4.0 / 3.0,
+                                            "1:1" => 1.0,
+                                            "9:16" => 9.0 / 16.0,
+                                            _ => 16.0 / 9.0,
+                                        };
+                                        let (mut rw, mut rh) = s2
+                                            .get("res")
+                                            .and_then(|x| x.as_str())
+                                            .and_then(parse_res)
+                                            .unwrap_or((st.cfg.cam_w, st.cfg.cam_h));
+                                        // разрешение должно соответствовать формату — иначе дефолт
+                                        if (res_ratio(rw, rh) - target).abs() >= 0.02 * target {
+                                            if let Some((dw, dh)) = parse_res(default_res(aspect)) {
+                                                rw = dw;
+                                                rh = dh;
+                                            }
+                                        }
+                                        let changed = aspect != cur_aspect
+                                            || rw != st.cfg.cam_w
+                                            || rh != st.cfg.cam_h
+                                            || fps as f64 != st.cfg.cam_fps;
+                                        if changed {
+                                            let (aw, ah, af) = (
+                                                aspect.to_string(),
+                                                format!("{}x{}", rw, rh),
+                                                fps,
+                                            );
+                                            persist_settings(|s| {
+                                                s.cam_aspect = aw.clone();
+                                                s.cam_res = ah.clone();
+                                                s.cam_fps = af;
+                                            });
+                                            // маркер + код выхода: лончер перезапустит сервер
+                                            let _ = std::fs::write(common::restart_marker_path(), aw.as_bytes());
+                                            // закрыть очередь виртуальной камеры ЧИСТО (STOPPING):
+                                            // фильтр OBS/Discord увидит это состояние, закроет
+                                            // старое отображение и сам откроет очередь нового
+                                            // сервера — картинка не пропадёт
+                                            if let Some(mut cam) = st.vcam.lock().unwrap().take() {
+                                                cam.close();
+                                            }
+                                            crate::log(&format!(
+                                                "запрошены настройки камеры {} {} @ {} fps: перезапуск сервера",
+                                                aw, ah, af
+                                            ));
+                                            std::process::exit(RESTART_CODE as i32);
+                                        }
                                     }
-                                    crate::log(&format!(
-                                        "запрошен формат камеры {}: перезапуск сервера",
-                                        a
-                                    ));
-                                    std::process::exit(RESTART_CODE as i32);
                                 }
                             }
                         }

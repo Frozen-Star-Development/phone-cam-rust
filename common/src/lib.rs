@@ -45,39 +45,56 @@ pub struct Settings {
     pub language: String,
     /// Соотношение сторон виртуальной камеры: "16:9" | "4:3" | "1:1" | "9:16".
     pub cam_aspect: String,
-    /// Качество виртуальной камеры: "low" | "medium" | "high".
-    pub cam_quality: String,
+    /// Разрешение виртуальной камеры "WxH" (задаётся с телефона).
+    pub cam_res: String,
+    /// Частота кадров виртуальной камеры: 10 | 20 | 30.
+    pub cam_fps: u32,
 }
 
 /// Доступные соотношения сторон виртуальной камеры.
 pub const ASPECTS: [&str; 4] = ["16:9", "4:3", "1:1", "9:16"];
-/// Доступные уровни качества.
-pub const QUALITIES: [&str; 3] = ["low", "medium", "high"];
+/// Доступные частоты кадров.
+pub const FPS_OPTIONS: [u32; 3] = [10, 20, 30];
 
-/// Разрешение виртуальной камеры под пропорции и качество.
-/// Качество задаёт короткую сторону: 360 / 720 / 1080. Все размеры чётные (NV12).
-pub fn cam_dims(aspect: &str, quality: &str) -> (u32, u32) {
-    let short: u32 = match quality {
-        "low" => 360,
-        "high" => 1080,
-        _ => 720,
-    };
+/// Разрешения захвата/камеры под соотношение сторон (даются на странице телефона).
+pub fn res_options(aspect: &str) -> &'static [&'static str] {
     match aspect {
-        "4:3" => (short * 4 / 3, short),
-        "1:1" => (short, short),
-        "9:16" => (short, short * 16 / 9),
-        _ => (short * 16 / 9, short),
+        "4:3" => &["640x480", "1024x768", "1280x960", "1600x1200"],
+        "1:1" => &["720x720", "1080x1080", "1440x1440"],
+        "9:16" => &["720x1280", "1080x1920", "1440x2560"],
+        _ => &["1280x720", "1920x1080", "2560x1440", "3840x2160"],
     }
 }
 
-/// Качество JPEG потока телефон→сервер (0.3–0.95): низкое = быстрее, высокое = чётче.
-pub fn cam_jpeg_q(quality: &str) -> f64 {
-    match quality {
-        "low" => 0.5,
-        "high" => 0.85,
-        _ => 0.7,
+/// Разрешение по умолчанию для формата.
+pub fn default_res(aspect: &str) -> &'static str {
+    match aspect {
+        "4:3" => "1024x768",
+        "1:1" => "1080x1080",
+        "9:16" => "1080x1920",
+        _ => "1280x720",
     }
 }
+
+/// Разобрать "WxH" в пару (чётные, разумный максимум). None — некорректно.
+pub fn parse_res(s: &str) -> Option<(u32, u32)> {
+    let mut it = s.split('x');
+    let w: u32 = it.next()?.trim().parse().ok()?;
+    let h: u32 = it.next()?.trim().parse().ok()?;
+    if it.next().is_some() || w == 0 || h == 0 || w > 8192 || h > 8192 || w % 2 != 0 || h % 2 != 0 {
+        None
+    } else {
+        Some((w, h))
+    }
+}
+
+/// Соотношение сторон разрешения (для проверки совместимости с форматом).
+pub fn res_ratio(w: u32, h: u32) -> f64 {
+    w as f64 / h as f64
+}
+
+/// Качество JPEG потока телефон→сервер (фиксированное, среднее).
+pub const JPEG_Q: f64 = 0.7;
 
 /// Соотношение сторон по разрешению (ближайшее из ASPECTS).
 pub fn aspect_of(w: u32, h: u32) -> &'static str {
@@ -102,7 +119,8 @@ impl Default for Settings {
             auto_start_server: true,
             language: "ru".to_string(),
             cam_aspect: "16:9".to_string(),
-            cam_quality: "medium".to_string(),
+            cam_res: "1280x720".to_string(),
+            cam_fps: 20,
         }
     }
 }
@@ -142,6 +160,22 @@ fn json_str(txt: &str, key: &str, def: &str) -> String {
     def.to_string()
 }
 
+/// Простой поиск целого поля в JSON.
+fn json_u32(txt: &str, key: &str, def: u32) -> u32 {
+    let pat = format!("\"{}\"", key);
+    if let Some(i) = txt.find(&pat) {
+        let rest = &txt[i + pat.len()..];
+        if let Some(j) = rest.find(':') {
+            let v = rest[j + 1..].trim_start();
+            let digits: String = v.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if let Ok(n) = digits.parse::<u32>() {
+                return n;
+            }
+        }
+    }
+    def
+}
+
 impl Settings {
     pub fn load(path: &std::path::Path) -> Settings {
         let mut s = Settings::default();
@@ -152,7 +186,8 @@ impl Settings {
             s.auto_start_server = json_bool(&txt, "autoStartServer", true);
             s.language = json_str(&txt, "language", "ru");
             s.cam_aspect = json_str(&txt, "camAspect", "16:9");
-            s.cam_quality = json_str(&txt, "camQuality", "medium");
+            s.cam_res = json_str(&txt, "camRes", "1280x720");
+            s.cam_fps = json_u32(&txt, "camFps", 20);
         }
         if !loc::CODES.contains(&s.language.as_str()) {
             s.language = "ru".to_string();
@@ -160,22 +195,38 @@ impl Settings {
         if !ASPECTS.contains(&s.cam_aspect.as_str()) {
             s.cam_aspect = "16:9".to_string();
         }
-        if !QUALITIES.contains(&s.cam_quality.as_str()) {
-            s.cam_quality = "medium".to_string();
+        // разрешение должно парситься и соответствовать формату — иначе дефолт
+        let ok = parse_res(&s.cam_res)
+            .map(|(w, h)| {
+                let target = match s.cam_aspect.as_str() {
+                    "4:3" => 4.0 / 3.0,
+                    "1:1" => 1.0,
+                    "9:16" => 9.0 / 16.0,
+                    _ => 16.0 / 9.0,
+                };
+                (res_ratio(w, h) - target).abs() < 0.02 * target
+            })
+            .unwrap_or(false);
+        if !ok {
+            s.cam_res = default_res(&s.cam_aspect).to_string();
+        }
+        if !FPS_OPTIONS.contains(&s.cam_fps) {
+            s.cam_fps = 20;
         }
         s
     }
 
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         let json = format!(
-            "{{\n  \"autoStart\": {},\n  \"startMinimized\": {},\n  \"minimizeToTray\": {},\n  \"autoStartServer\": {},\n  \"language\": \"{}\",\n  \"camAspect\": \"{}\",\n  \"camQuality\": \"{}\"\n}}\n",
+            "{{\n  \"autoStart\": {},\n  \"startMinimized\": {},\n  \"minimizeToTray\": {},\n  \"autoStartServer\": {},\n  \"language\": \"{}\",\n  \"camAspect\": \"{}\",\n  \"camRes\": \"{}\",\n  \"camFps\": {}\n}}\n",
             b2s(self.auto_start),
             b2s(self.start_minimized),
             b2s(self.minimize_to_tray),
             b2s(self.auto_start_server),
             self.language,
             self.cam_aspect,
-            self.cam_quality
+            self.cam_res,
+            self.cam_fps
         );
         std::fs::write(path, json)
     }
