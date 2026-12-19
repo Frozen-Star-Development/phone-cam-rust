@@ -6,7 +6,9 @@ use std::ptr;
 
 const FILE_MAP_READ: u32 = 0x0002;
 const FILE_MAP_ALL_ACCESS: u32 = 0x000F001F;
-const PAGE_READWRITE: u32 = 0x08;
+// PAGE_READWRITE = 0x04 (0x08 — это PAGE_WRITECOPY: из- него MapViewOfFile
+// с FILE_MAP_ALL_ACCESS даёт отказ в доступе)
+const PAGE_READWRITE: u32 = 0x04;
 const KEY_READ: u32 = 0x00020019;
 const ERROR_SUCCESS: i32 = 0;
 const FRAME_HEADER_SIZE: usize = 32;
@@ -130,8 +132,9 @@ impl VCam {
         let interval = (10_000_000.0 / fps) as u64;
 
         unsafe {
+            // INVALID_HANDLE_VALUE — как в эталоне pyvirtualcam (pagefile-backed)
             let handle = CreateFileMappingW(
-                ptr::null_mut(),
+                -1isize as *mut c_void,
                 ptr::null_mut(),
                 PAGE_READWRITE,
                 0,
