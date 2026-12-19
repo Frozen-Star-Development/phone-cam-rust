@@ -16,9 +16,11 @@
 <img id="img" src="/mjpeg" alt="ожидание кадров с телефона...">
 <div class="stats" id="stats">загрузка...</div>
 <script>
+let lastRes = null;
 async function poll() {
   try {
     const s = await (await fetch('/status')).json();
+    sessionStorage.removeItem('pcReloads');
     const age = s.last_ts ? (Date.now() / 1000 - s.last_ts).toFixed(1) : '—';
     const cam = s.cam_active
       ? '<span class="ok">работает</span>'
@@ -29,12 +31,27 @@ async function poll() {
       `кадров получено: <b>${s.frames}</b> · последний кадр: <b>${age}</b> с назад · ` +
       `режим телефона: <b>${stale ? 'нет передачи' : mode}</b><br>` +
       `камера «Phone Cam»: <b>${s.resolution} @ ${s.fps_target} к/с</b> · ${cam}`;
+    // формат камеры сменился (перезапуск сервера) — перезагружаем страницу:
+    // MJPEG-поток должен быть переоткрыт под новый размер
+    if (lastRes !== null && lastRes !== s.resolution) {
+      location.reload();
+      return;
+    }
+    lastRes = s.resolution;
   } catch (e) {
     document.getElementById('stats').textContent = 'Phone Cam не отвечает';
   }
   setTimeout(poll, 2000);
 }
 poll();
+// поток оборвался (сервер перезапускается) — перезагрузка с лимитом повторов
+document.getElementById('img').addEventListener('error', () => {
+  const n = parseInt(sessionStorage.getItem('pcReloads') || '0', 0);
+  if (n < 3) {
+    sessionStorage.setItem('pcReloads', String(n + 1));
+    setTimeout(() => location.reload(), 1500);
+  }
+});
 </script>
 </body>
 </html>

@@ -2,7 +2,11 @@
 // Порт server.py: опрос физических адаптеров через PowerShell, запасной
 // вариант — UDP-подключение к 8.8.8.8.
 use std::net::UdpSocket;
+use std::os::windows::process::CommandExt;
 use std::process::Command;
+
+// не показывать консоль при вызове powershell (CREATE_NO_WINDOW)
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 // описания/имена адаптеров, которые не являются реальной локальной сетью
 const VIRTUAL_ADAPTER_HINTS: [&str; 22] = [
@@ -48,6 +52,7 @@ fn physical_adapter_ips() -> Vec<String> {
         ForEach-Object { \"$n`t$d`t$($_.IPAddress)\" } }";
     let out = match Command::new("powershell")
         .args(["-NoProfile", "-NonInteractive", "-Command", ps])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
     {
         Ok(o) => o,

@@ -114,13 +114,21 @@ const jpegQ = 0.7; // качество JPEG потока (фиксированн
 let clockOffset = 0; // часы сервера минус часы телефона (мс), из sync-рукопожатия
 let hintTimer = null;
 
-// разрешения захвата/камеры под каждый формат (та же таблица, что на сервере)
+// разрешения захвата/камеры под каждый формат, 144p–1080p (таблица как на сервере)
 const RES_OPTIONS = {
-  '16:9': ['1280x720', '1920x1080', '2560x1440', '3840x2160'],
-  '4:3': ['640x480', '1024x768', '1280x960', '1600x1200'],
-  '1:1': ['720x720', '1080x1080', '1440x1440'],
-  '9:16': ['720x1280', '1080x1920', '1440x2560'],
+  '16:9': ['256x144', '426x240', '640x360', '854x480', '1280x720', '1920x1080'],
+  '4:3': ['192x144', '320x240', '480x360', '640x480', '960x720', '1440x1080'],
+  '1:1': ['144x144', '240x240', '360x360', '480x480', '720x720', '1080x1080'],
+  '9:16': ['144x256', '240x426', '360x640', '480x854', '720x1280', '1080x1920'],
 };
+
+// область превью повторяет пропорции выбранного формата — иначе квадрат
+// выглядит как 16:9 (фиксированный aspect-ratio у .video-wrap)
+function applyWrapAspect() {
+  const map = { '16:9': '16/9', '4:3': '4/3', '1:1': '1/1', '9:16': '9/16' };
+  document.querySelector('.video-wrap').style.aspectRatio = map[$('aspect').value] || '16/9';
+}
+applyWrapAspect();
 
 // наполнить дропдаун разрешений под формат (текущее значение сохраняем,
 // если оно есть в новом списке)
@@ -149,6 +157,7 @@ function loadConfig() {
     if (ak && [...$('aspect').options].some(o => o.value === ak) && $('aspect').value !== ak) {
       $('aspect').value = ak;
       fillRes(ak);
+      applyWrapAspect();
     }
     const rv = String(c.resolution || '');
     if ([...$('res').options].some(o => o.value === rv)) $('res').value = rv;
@@ -355,7 +364,7 @@ async function applyFacing() {
 $('btnStart').onclick = () => startCamera().catch(e => showError('Не удалось запустить камеру: ' + (e && e.message ? e.message : e)));
 $('btnStop').onclick = stopCamera;
 $('facing').onchange = () => applyFacing().catch(e => showError('Не удалось переключить камеру: ' + (e && e.message ? e.message : e)));
-$('aspect').onchange = () => { fillRes($('aspect').value); sendSettings(); applyFacing().catch(() => {}); };
+$('aspect').onchange = () => { applyWrapAspect(); fillRes($('aspect').value); sendSettings(); applyFacing().catch(() => {}); };
 $('res').onchange = () => { sendSettings(); applyFacing().catch(() => {}); };
 $('fps').onchange = sendSettings;
 
