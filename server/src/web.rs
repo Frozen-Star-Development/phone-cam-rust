@@ -263,6 +263,21 @@ async fn socket_handler(mut socket: WebSocket, st: AppState) {
                 let st2 = st.clone();
                 let _ = tokio::task::spawn_blocking(move || handle_frame(&data, &st2)).await;
             }
+            Ok(Message::Text(t)) => {
+                // рукопожатие синхронизации часов: {"sync": ts} ->
+                // {"sync_reply": ts, "server_ts": мс от эпохи}. Телефон по
+                // нему считает offset и проставляет метки захвата в часовом
+                // поясе сервера — иначе e2e-задержка искажается расхождением часов.
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(t.as_str()) {
+                    if let Some(sync) = v.get("sync") {
+                        let reply = json!({
+                            "sync_reply": sync,
+                            "server_ts": (crate::now_f() * 1000.0) as i64,
+                        });
+                        let _ = socket.send(Message::Text(reply.to_string().into())).await;
+                    }
+                }
+            }
             Ok(Message::Close(_)) | Err(_) => break,
             _ => {}
         }

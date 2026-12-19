@@ -96,6 +96,13 @@ const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { alpha: false });
 let ws = null, stream = null, running = false, timer = null, sentCount = 0, httpsPort = 8443;
 let encEma = 0; // EMA времени кодирования кадра (мс)
+let camW = 1280, camH = 720; // разрешение камеры из /config — кодируем не крупнее него
+let clockOffset = 0; // часы сервера минус часы телефона (мс), из sync-рукопожатия
+
+fetch('/config').then(r => r.json()).then(c => {
+  const [w, h] = String(c.resolution || '').split('x').map(Number);
+  if (w > 0 && h > 0) { camW = w; camH = h; }
+}).catch(() => {});
 // настройки, с которых запущен поток; при изменении элементов управления
 // появляется кнопка «Сохранить настройки» (применяется без остановки передачи)
 let curFacing = 'environment', curRes = '1280x720', savedFps = 20, pending = false;
@@ -120,7 +127,19 @@ function connect() {
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   ws = new WebSocket(proto + location.host + '/stream');
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => setStatus('подключено к ПК', 'on');
+  ws.onopen = () => {
+    setStatus('подключено к ПК', 'on');
+    // синхронизация часов с сервером: метки захвата переводим в его часовой пояс
+    ws.send(JSON.stringify({ sync: Date.now() }));
+  };
+  ws.onmessage = ev => {
+    try {
+      const m = JSON.parse(ev.data);
+      if (m && typeof m.sync_reply === 'number' && typeof m.server_ts === 'number') {
+        clockOffset = m.server_ts - m.sync_reply;
+      }
+    } catch (e) { /* не JSON — игнорируем */ }
+  };
   ws.onclose = () => {
     if (!running) return;
     setStatus('переподключение...', 'warn');
@@ -170,9 +189,18 @@ function loop() {
   if (!running) return;
   const t0 = performance.now();
   if (ws && ws.readyState === WebSocket.OPEN && video.readyState >= 2 && video.videoWidth) {
-    if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
-    const capTs = Date.now(); // метка захвата для e2e-замера на сервере
-    ctx.drawImage(video, 0, 0);
+    const vw = video.videoWidth, vh = video.videoHeight;
+    // центральный кроп под пропорции камеры и даунскейл до её разрешения:
+    // кодировать 5.6 МБ-кадры на телефоне в 3-4 раза дороже, а сервер всё
+    // равно обрезает и масштабирует до разрешения камеры
+    const aspect = camW / camH;
+    let sx = 0, sy = 0, sw = vw, sh = vh;
+    if (vw / vh > aspect) { sw = Math.round(vh * aspect); sx = Math.round((vw - sw) / 2); }
+    else { sh = Math.round(vw / aspect); sy = Math.round((vh - sh) / 2); }
+    const ew = Math.min(sw, camW), eh = Math.min(sh, camH);
+    if (canvas.width !== ew || canvas.height !== eh) { canvas.width = ew; canvas.height = eh; }
+    const capTs = Date.now() + clockOffset; // метка захвата в часовом поясе сервера
+    ctx.drawImage(video, sx, sy, sw, sh, 0, 0, ew, eh);
     canvas.toBlob(blob => {
       const encMs = performance.now() - t0;
       encEma = encEma ? 0.8 * encEma + 0.2 * encMs : encMs;
