@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Phone Cam — камера на ПК</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:#111418; color:#e8eaed;
+         display:flex; flex-direction:column; min-height:100vh; }
+  header { padding:14px 16px; display:flex; align-items:center; gap:10px; background:#171b21; border-bottom:1px solid #232830; }
+  h1 { font-size:17px; margin:0; font-weight:600; }
+  .dot { width:10px; height:10px; border-radius:50%; background:#666; flex:none; }
+  .dot.on { background:#3ddc84; } .dot.err { background:#ff5c5c; } .dot.warn { background:#f5b942; }
+  #status { font-size:13px; color:#9aa1ab; }
+  main { flex:1; display:flex; flex-direction:column; padding:16px; gap:14px; }
+  .video-wrap { position:relative; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:16/9; }
+  video { width:100%; height:100%; object-fit:cover; }
+  .placeholder { position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+                 color:#8a919c; font-size:14px; text-align:center; padding:16px; line-height:1.5; }
+  .controls { display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:10px; align-items:center; }
+  label { font-size:13px; color:#9aa1ab; min-width:90px; }
+  select { flex:1; background:#1d232b; color:#e8eaed; border:1px solid #2c333d; border-radius:8px;
+           padding:10px; font-size:15px; }
+  input[type=range] { flex:1; }
+  button { border:0; border-radius:10px; padding:14px 18px; font-size:16px; font-weight:600; cursor:pointer; }
+  .primary { background:#3ddc84; color:#0b1f14; }
+  .stop { background:#2a313b; color:#ff8080; }
+  .stats { font-size:13px; color:#9aa1ab; display:flex; gap:16px; flex-wrap:wrap; }
+  .hint { font-size:12.5px; color:#f5b942; line-height:1.45; }
+  .banner { background:#2b2313; border:1px solid #f5b942; border-radius:12px; padding:14px 16px; font-size:14px; line-height:1.5; }
+  .banner b { color:#f5b942; }
+  .banner button { margin-top:10px; width:100%; background:#f5b942; color:#221a05; }
+  .banner .sub { font-size:12.5px; color:#c9c2ae; margin-top:8px; }
+  .errbox { background:#2b1518; border:1px solid #ff5c5c; border-radius:12px; padding:12px 16px; font-size:13.5px; color:#ffb4b4; line-height:1.5; }
+  canvas { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <div class="dot" id="dot"></div>
+  <h1>Phone Cam</h1>
+  <span id="status">не подключено</span>
+</header>
+<main>
+  <div class="banner" id="banner" style="display:none">
+    <b>⚠️ Браузер блокирует камеру</b><br>
+    Страница открыта по HTTP, а доступ к камере браузер даёт только на защищённых (HTTPS) страницах.
+    <button id="btnHttps" style="display:none">Открыть защищённую версию →</button>
+    <div class="sub">Что дальше: Chrome покажет «Ваше соединение не защищено» — нажми «⋮» (три точки внизу справа) → «Перейти на сайт (небезопасно)». Камера заработает.<br><br>
+    Альтернатива без сертификата: в браузере открой <b>chrome://flags/#unsafely-treat-insecure-origin-as-secure</b>, добавь адрес этой страницы и перезапусти браузер.</div>
+  </div>
+  <div class="errbox" id="errbox" style="display:none"></div>
+  <div class="video-wrap">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="placeholder" id="placeholder">Нажми «Запустить камеру»<br>и разреши доступ к камере</div>
+  </div>
+  <div class="controls">
+    <button class="primary" id="btnStart">Запустить камеру</button>
+    <button class="primary" id="btnSave" style="display:none">Сохранить настройки</button>
+    <button class="stop" id="btnStop" style="display:none">Остановить</button>
+    <div class="row"><label>Камера</label>
+      <select id="facing">
+        <option value="environment" selected>Задняя (основная)</option>
+        <option value="user">Передняя (селфи)</option>
+      </select>
+    </div>
+    <div class="row"><label>Разрешение</label>
+      <select id="res">
+        <option value="3840x2160">4K 2160p (максимум)</option>
+        <option value="2560x1440">2K 1440p</option>
+        <option value="1920x1080">1080p Full HD</option>
+        <option value="1280x720" selected>720p HD</option>
+        <option value="960x540">540p</option>
+        <option value="640x480">480p</option>
+        <option value="640x360">360p (самое быстрое)</option>
+      </select>
+    </div>
+    <div class="row"><label>Кадров/сек</label>
+      <input type="range" id="fps" min="5" max="30" value="20">
+      <span id="fpsVal" style="min-width:28px;text-align:right">20</span>
+    </div>
+    <div class="stats">
+      <span>отправлено: <b id="sentFps">0</b> к/с</span>
+      <span>захват: <b id="capRes">—</b></span>
+    </div>
+    <div class="hint" id="hint"></div>
+  </div>
+</main>
+<canvas id="canvas"></canvas>
+<script>
+const $ = id => document.getElementById(id);
+const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { alpha: false });
+let ws = null, stream = null, running = false, timer = null, sentCount = 0, httpsPort = 8443;
+// настройки, с которых запущен поток; при изменении элементов управления
+// появляется кнопка «Сохранить настройки» (применяется без остановки передачи)
+let curFacing = 'environment', curRes = '1280x720', savedFps = 20, pending = false;
+
+function showError(msg) {
+  const box = $('errbox');
+  box.innerHTML = msg;
+  box.style.display = 'block';
+  setStatus('ошибка', 'err');
+}
+
+function goHttps() {
+  location.href = 'https://' + location.hostname + ':' + httpsPort + location.pathname + location.search;
+}
+
+function setStatus(text, cls) {
+  $('status').textContent = text;
+  $('dot').className = 'dot' + (cls ? ' ' + cls : '');
+}
+
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(proto + location.host + '/stream');
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => setStatus('подключено к ПК', 'on');
+  ws.onclose = () => {
+    if (!running) return;
+    setStatus('переподключение...', 'warn');
+    setTimeout(connect, 1500);
+  };
+  ws.onerror = () => {};
+}
+
+async function startCamera() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showError('Браузер не даёт доступ к камере: страница должна быть открыта по HTTPS.<br>Нажми кнопку «Открыть защищённую версию» выше (если она видна).');
+    return;
+  }
+  $('errbox').style.display = 'none';
+  const facing = $('facing').value;
+  const [w, h] = $('res').value.split('x').map(Number);
+  stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: facing, width: { ideal: w }, height: { ideal: h } },
+    audio: false
+  });
+  video.srcObject = stream;
+  await video.play();
+  $('placeholder').style.display = 'none';
+  $('btnStart').style.display = 'none';
+  $('btnStop').style.display = 'block';
+  running = true;
+  curFacing = facing; curRes = $('res').value; savedFps = Number($('fps').value);
+  pending = false; $('btnSave').style.display = 'none';
+  connect();
+  loop();
+}
+
+function stopCamera() {
+  running = false;
+  clearTimeout(timer);
+  if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+  video.srcObject = null;
+  $('placeholder').style.display = 'flex';
+  $('btnStart').style.display = 'block';
+  $('btnStop').style.display = 'none';
+  pending = false; $('btnSave').style.display = 'none';
+  if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  setStatus('остановлено');
+}
+
+function loop() {
+  if (!running) return;
+  const t0 = performance.now();
+  if (ws && ws.readyState === WebSocket.OPEN && video.readyState >= 2 && video.videoWidth) {
+    if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
+    ctx.drawImage(video, 0, 0);
+    canvas.toBlob(blob => {
+      if (blob && ws && ws.readyState === WebSocket.OPEN) {
+        blob.arrayBuffer().then(buf => { if (ws.readyState === WebSocket.OPEN) { ws.send(buf); sentCount++; } });
+      }
+      schedule(t0);
+    }, 'image/jpeg', 0.7);
+  } else {
+    schedule(t0);
+  }
+}
+
+function schedule(t0) {
+  const delay = Math.max(0, 1000 / savedFps - (performance.now() - t0));
+  timer = setTimeout(loop, delay);
+}
+
+// есть ли несохранённые изменения камеры/разрешения/fps
+function checkPending() {
+  pending = running && ($('facing').value !== curFacing || $('res').value !== curRes || Number($('fps').value) !== savedFps);
+  $('btnSave').style.display = pending ? 'block' : 'none';
+}
+
+// применяем настройки, пока камера уже передаёт: websocket не рвём,
+// захватываем поток заново с новыми параметрами
+async function applySettings() {
+  const facing = $('facing').value;
+  const [w, h] = $('res').value.split('x').map(Number);
+  savedFps = Number($('fps').value);
+  const newStream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: facing, width: { ideal: w }, height: { ideal: h } },
+    audio: false
+  });
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = newStream;
+  video.srcObject = stream;
+  await video.play();
+  curFacing = facing; curRes = $('res').value;
+  pending = false; $('btnSave').style.display = 'none';
+  $('hint').textContent = 'Настройки применены — передача продолжается без разрыва.';
+  setTimeout(() => { if (!pending) $('hint').textContent = ''; }, 4000);
+}
+
+$('btnStart').onclick = () => startCamera().catch(e => showError('Не удалось запустить камеру: ' + (e && e.message ? e.message : e)));
+$('btnSave').onclick = () => applySettings().catch(e => showError('Не удалось применить настройки: ' + (e && e.message ? e.message : e)));
+$('btnStop').onclick = stopCamera;
+$('fps').oninput = () => { $('fpsVal').textContent = $('fps').value; checkPending(); };
+$('facing').onchange = checkPending;
+$('res').onchange = checkPending;
+
+setInterval(() => {
+  $('sentFps').textContent = sentCount;
+  sentCount = 0;
+  $('capRes').textContent = video.videoWidth ? video.videoWidth + '×' + video.videoHeight : '—';
+}, 1000);
+
+if (!window.isSecureContext) {
+  $('banner').style.display = 'block';
+  $('btnStart').style.display = 'none';
+  $('btnHttps').style.display = 'block';
+  $('btnHttps').onclick = goHttps;
+  fetch('/config').then(r => r.json()).then(c => { httpsPort = c.https_port || 8443; }).catch(() => {});
+} else if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+  $('hint').innerHTML = '⚠️ Этот браузер не поддерживает доступ к камере. Открой страницу в Chrome.';
+}
+</script>
+</body>
+</html>

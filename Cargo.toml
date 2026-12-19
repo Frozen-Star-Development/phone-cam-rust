@@ -1,0 +1,7 @@
+# PhoneCam на Rust — workspace: общий код, сервер, лончер, установщик.
+[workspace]
+members = ["common", "server", "launcher", "installer"]
+resolver = "2"
+
+[profile.release]
+strip = true

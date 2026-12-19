@@ -1,0 +1,159 @@
+// Общее состояние сервера: последние кадры, счётчики, кэш QR.
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use crate::Config;
+
+#[derive(Clone, Copy)]
+pub struct Stats {
+    pub frames: u64,
+    pub bytes: u64,
+    pub last_ts: f64,
+    pub src_w: u32,
+    pub src_h: u32,
+}
+
+pub struct Shared {
+    pub latest_rgb: Option<Arc<Vec<u8>>>,
+    pub latest_jpeg: Option<Arc<Vec<u8>>>,
+    pub placeholder_rgb: Vec<u8>,
+    pub placeholder_jpeg: Vec<u8>,
+    pub stats: Stats,
+    pub recv_fps: f64,
+    pub prev_frame_ts: f64,
+    pub cam_frames_sent: u64,
+    pub cam_active: bool,
+    pub cam_error: Option<String>,
+    pub qr_cache: HashMap<String, Vec<u8>>,
+}
+
+#[derive(Clone)]
+pub struct AppState {
+    pub shared: Arc<Mutex<Shared>>,
+    pub cfg: Config,
+}
+
+pub fn new(cam_w: u32, cam_h: u32) -> AppState {
+    // cfg заполняется в main через set_cfg
+    AppState {
+        shared: Arc::new(Mutex::new(Shared {
+            latest_rgb: None,
+            latest_jpeg: None,
+            placeholder_rgb: vec![0; (cam_w as usize) * (cam_h as usize) * 3],
+            placeholder_jpeg: Vec::new(),
+            stats: Stats {
+                frames: 0,
+                bytes: 0,
+                last_ts: 0.0,
+                src_w: 0,
+                src_h: 0,
+            },
+            recv_fps: 0.0,
+            prev_frame_ts: 0.0,
+            cam_frames_sent: 0,
+            cam_active: false,
+            cam_error: None,
+            qr_cache: HashMap::new(),
+        })),
+        cfg: Config {
+            cam_w,
+            cam_h,
+            cam_fps: 20.0,
+            port: 8444,
+            https_port: 8443,
+            lan_ip: None,
+            start: std::time::Instant::now(),
+        },
+    }
+}
+
+impl AppState {
+    pub fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap()
+    }
+
+    pub fn with_cfg(mut self, cfg: Config) -> AppState {
+        self.cfg = cfg;
+        self
+    }
+}
+
+pub fn set_placeholder(st: &AppState, rgb: Vec<u8>, jpeg: Vec<u8>) {
+    let mut s = st.lock();
+    s.placeholder_rgb = rgb;
+    s.placeholder_jpeg = jpeg;
+}
+
+pub fn set_cam_active(st: &AppState, active: bool) {
+    let mut s = st.lock();
+    s.cam_active = active;
+}
+
+pub fn set_cam_error(st: &AppState, err: &str) {
+    let mut s = st.lock();
+    s.cam_error = Some(err.to_string());
+}
+
+/// Обработка кадра с телефона: декод JPEG, центрированная обрезка под пропорции
+/// камеры, resize, JPEG для превью, счётчики и сглаженный fps (порт handle_frame).
+pub fn handle_frame(data: &[u8], st: &AppState) {
+    let img = match image::load_from_memory(data) {
+        Ok(i) => i.to_rgb8(),
+        Err(e) => {
+            crate::log(&format!("ошибка обработки кадра: {}", e));
+            return;
+        }
+    };
+    let (sw, sh) = img.dimensions();
+    let target = st.cfg.cam_w as f64 / st.cfg.cam_h as f64;
+    let ratio = sw as f64 / sh as f64;
+    let sub = if ratio > target {
+        let nw = ((sh as f64) * target).round() as u32;
+        let x0 = (sw.saturating_sub(nw)) / 2;
+        image::imageops::crop_imm(&img, x0, 0, nw, sh).to_image()
+    } else {
+        let nh = ((sw as f64) / target).round() as u32;
+        let y0 = (sh.saturating_sub(nh)) / 2;
+        image::imageops::crop_imm(&img, 0, y0, sw, nh).to_image()
+    };
+    let fitted = image::imageops::resize(
+        &sub,
+        st.cfg.cam_w,
+        st.cfg.cam_h,
+        image::imageops::FilterType::Lanczos3,
+    );
+    let (fw, fh) = fitted.dimensions();
+    let rgb = fitted.into_raw();
+    let mut jpeg = Vec::new();
+    {
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
+        if enc
+            .encode(&rgb, fw, fh, image::ExtendedColorType::Rgb8)
+            .is_err()
+        {
+            return;
+        }
+    }
+
+    let now = crate::now_f();
+    let mut s = st.lock();
+    s.latest_rgb = Some(Arc::new(rgb));
+    s.latest_jpeg = Some(Arc::new(jpeg));
+    s.stats.frames += 1;
+    s.stats.bytes += data.len() as u64;
+    s.stats.last_ts = now;
+    s.stats.src_w = sw;
+    s.stats.src_h = sh;
+    if s.prev_frame_ts > 0.0 {
+        let dt = now - s.prev_frame_ts;
+        if dt > 0.0 {
+            let inst = 1.0 / dt;
+            s.recv_fps = if s.recv_fps <= 0.0 {
+                inst
+            } else {
+                0.8 * s.recv_fps + 0.2 * inst
+            };
+        }
+    }
+    s.prev_frame_ts = now;
+}

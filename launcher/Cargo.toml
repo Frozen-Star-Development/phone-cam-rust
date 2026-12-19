@@ -1,0 +1,16 @@
+[package]
+name = "phonecam-launcher"
+version = "1.0.0"
+edition = "2021"
+build = "build.rs"
+
+[dependencies]
+common = { path = "../common" }
+eframe = "0.38.1"
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+muda = "0.22.3"
+serde_json = "1.0.157"
+tray-icon = "0.28.0"
+ureq = "2"
+
+[build-dependencies]

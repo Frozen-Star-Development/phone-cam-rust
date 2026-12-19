@@ -1,0 +1,22 @@
+[package]
+name = "phonecam-server"
+version = "1.0.0"
+edition = "2021"
+
+[dependencies]
+common = { path = "../common" }
+axum = { version = "0.8", features = ["ws"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["service"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time", "sync"] }
+tokio-stream = "0.1"
+tokio-rustls = "0.26"
+rustls = "0.23"
+rustls-pemfile = "2"
+rcgen = "0.13"
+image = "0.25"
+imageproc = "0.26"
+ab_glyph = "0.2"
+qrcode = "0.14"
+png = "0.17"
+serde_json = "1"

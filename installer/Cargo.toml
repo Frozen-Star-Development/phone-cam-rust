@@ -1,0 +1,10 @@
+[package]
+name = "phonecam-installer"
+version = "1.0.0"
+edition = "2021"
+build = "build.rs"
+
+[dependencies]
+common = { path = "../common" }
+
+[build-dependencies]

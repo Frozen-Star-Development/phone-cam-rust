@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Phone Cam — превью на ПК</title>
+<style>
+  body { margin:0; background:#111418; color:#e8eaed; font-family: system-ui, sans-serif; padding:20px; }
+  h2 { margin:0 0 12px; font-size:18px; }
+  img { max-width:100%; border-radius:10px; background:#000; min-height:220px; }
+  .stats { margin-top:12px; color:#9aa1ab; font-size:14px; line-height:1.7; }
+  .ok { color:#3ddc84; } .bad { color:#ff5c5c; }
+</style>
+</head>
+<body>
+<h2>Phone Cam — что получает ПК</h2>
+<img id="img" src="/mjpeg" alt="ожидание кадров с телефона...">
+<div class="stats" id="stats">загрузка...</div>
+<script>
+async function poll() {
+  try {
+    const s = await (await fetch('/status')).json();
+    const age = s.last_ts ? (Date.now() / 1000 - s.last_ts).toFixed(1) : '—';
+    const cam = s.cam_active
+      ? '<span class="ok">работает</span>'
+      : '<span class="bad">' + (s.cam_error || 'не запущена') + '</span>';
+    const mode = s.src_resolution ? s.src_resolution + ' @ ' + s.recv_fps + ' к/с' : '—';
+    const stale = !s.last_ts || (Date.now() / 1000 - s.last_ts) > 2;
+    document.getElementById('stats').innerHTML =
+      `кадров получено: <b>${s.frames}</b> · последний кадр: <b>${age}</b> с назад · ` +
+      `режим телефона: <b>${stale ? 'нет передачи' : mode}</b><br>` +
+      `камера «Phone Cam»: <b>${s.resolution} @ ${s.fps_target} к/с</b> · ${cam}`;
+  } catch (e) {
+    document.getElementById('stats').textContent = 'Phone Cam не отвечает';
+  }
+  setTimeout(poll, 2000);
+}
+poll();
+</script>
+</body>
+</html>
