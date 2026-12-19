@@ -1,6 +1,6 @@
 // Общее состояние сервера: последние кадры, счётчики, кэш QR.
-use std::collections::HashMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -40,7 +40,9 @@ pub struct Shared {
     pub placeholder_jpeg: Vec<u8>,
     pub stats: Stats,
     pub recv_fps: f64,
-    pub prev_frame_ts: f64,
+    /// Время последних принятых кадров (окно 3 с) — для устойчивого recv_fps:
+    /// мгновенный 1/dt между кадрами скачет при пачках и нескольких клиентах.
+    pub recv_ts: VecDeque<f64>,
     pub cam_frames_sent: u64,
     pub cam_active: bool,
     pub cam_error: Option<String>,
@@ -54,6 +56,13 @@ pub struct AppState {
     /// Качество JPEG потока телефон→сервер, в тысячных (0.7 -> 700):
     /// меняется на лету с телефона без перезапуска сервера.
     pub jpeg_q_ms: Arc<AtomicU32>,
+    /// Счётчик id подключённых клиентов WS (для арбитража активного потока).
+    pub next_client_id: Arc<AtomicU64>,
+    /// Клиенты WS в порядке подключения: (id, канал роли). Первый — активный:
+    /// его кадры обрабатываются, кадры резерва игнорируются (иначе при
+    /// нескольких вкладках/устройствах превью и статистика «скачут»).
+    /// Канал закрывается при отключении клиента.
+    pub clients: Arc<Mutex<Vec<(u64, tokio::sync::mpsc::UnboundedSender<String>)>>>,
 }
 
 pub fn new(cam_w: u32, cam_h: u32) -> AppState {
@@ -78,13 +87,15 @@ pub fn new(cam_w: u32, cam_h: u32) -> AppState {
                 cam_age_ms: 0.0,
             },
             recv_fps: 0.0,
-            prev_frame_ts: 0.0,
+            recv_ts: VecDeque::new(),
             cam_frames_sent: 0,
             cam_active: false,
             cam_error: None,
             qr_cache: HashMap::new(),
         })),
         jpeg_q_ms: Arc::new(AtomicU32::new(700)),
+        next_client_id: Arc::new(AtomicU64::new(0)),
+        clients: Arc::new(Mutex::new(Vec::new())),
         cfg: Config {
             cam_w,
             cam_h,
@@ -209,16 +220,19 @@ pub fn handle_frame(data: &[u8], st: &AppState) {
     s.stats.last_ts = now;
     s.stats.src_w = sw;
     s.stats.src_h = sh;
-    if s.prev_frame_ts > 0.0 {
-        let dt = now - s.prev_frame_ts;
-        if dt > 0.0 {
-            let inst = 1.0 / dt;
-            s.recv_fps = if s.recv_fps <= 0.0 {
-                inst
-            } else {
-                0.8 * s.recv_fps + 0.2 * inst
-            };
+    // recv_fps: число кадров за скользящее окно 3 с — устойчиво к пачкам
+    s.recv_ts.push_back(now);
+    while s.recv_ts.len() > 2 {
+        if now - *s.recv_ts.front().unwrap() > 3.0 {
+            s.recv_ts.pop_front();
+        } else {
+            break;
         }
     }
-    s.prev_frame_ts = now;
+    if s.recv_ts.len() >= 2 {
+        let span = now - *s.recv_ts.front().unwrap();
+        if span > 0.0 {
+            s.recv_fps = (s.recv_ts.len() - 1) as f64 / span;
+        }
+    }
 }

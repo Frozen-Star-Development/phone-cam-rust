@@ -286,55 +286,108 @@ async fn ws_stream(
 }
 
 async fn socket_handler(mut socket: WebSocket, st: AppState) {
-    crate::log("телефон подключился");
-    while let Some(msg) = socket.recv().await {
-        match msg {
-            Ok(Message::Binary(data)) => {
-                let st2 = st.clone();
-                let _ = tokio::task::spawn_blocking(move || handle_frame(&data, &st2)).await;
-            }
-            Ok(Message::Text(t)) => {
-                // текстовые команды с телефона: рукопожатие часов и настройки
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(t.as_str()) {
-                    // рукопожатие синхронизации часов: {"sync": ts} ->
-                    // {"sync_reply": ts, "server_ts": мс от эпохи}. Телефон по
-                    // нему считает offset и проставляет метки захвата в часовом
-                    // поясе сервера — иначе e2e-задержка искажается расхождением часов.
-                    if let Some(sync) = v.get("sync") {
-                        let reply = json!({
-                            "sync_reply": sync,
-                            "server_ts": (crate::now_f() * 1000.0) as i64,
-                        });
-                        let _ = socket.send(Message::Text(reply.to_string().into())).await;
-                    }
-                    // качество применяется на лету, без перезапуска
-                    if let Some(q) = v.get("set_quality").and_then(|x| x.as_str()) {
-                        if QUALITIES.contains(&q) {
-                            st.jpeg_q_ms
-                                .store((cam_jpeg_q(q) * 1000.0).round() as u32, Ordering::Relaxed);
-                            persist_settings(|s| s.cam_quality = q.to_string());
+    // Арбитраж единственного активного потока: первый подключённый клиент
+    // активный, остальные — резерв (их кадры игнорируются). При отключении
+    // активного резервный повышается и узнаёт об этом сообщением {role}.
+    let (role_tx, mut role_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let id = {
+        let mut clients = st.clients.lock().unwrap();
+        clients.retain(|(_, tx)| !tx.is_closed());
+        let id = st.next_client_id.fetch_add(1, Ordering::SeqCst) + 1;
+        let first = clients.is_empty();
+        clients.push((id, role_tx.clone()));
+        let _ = role_tx.send(if first {
+            "active".to_string()
+        } else {
+            "standby".to_string()
+        });
+        id
+    };
+    crate::log(&format!("телефон подключился (#{}{})", id, {
+        let c = st.clients.lock().unwrap();
+        if c.first().map(|(cid, _)| *cid == id).unwrap_or(false) { "" } else { ", резерв" }
+    }));
+    loop {
+        tokio::select! {
+            msg = socket.recv() => {
+                match msg {
+                    Some(Ok(Message::Binary(data))) => {
+                        // обрабатываем кадры только активного клиента
+                        let active = {
+                            let c = st.clients.lock().unwrap();
+                            c.first().map(|(cid, _)| *cid == id).unwrap_or(false)
+                        };
+                        if active {
+                            let st2 = st.clone();
+                            let _ = tokio::task::spawn_blocking(move || handle_frame(&data, &st2)).await;
                         }
                     }
-                    // формат фиксируется на старте сервера: сохраняем в settings.json
-                    // и просим лончер перезапуск (код выхода RESTART_CODE)
-                    if let Some(a) = v.get("set_aspect").and_then(|x| x.as_str()) {
-                        let cur = aspect_of(st.cfg.cam_w, st.cfg.cam_h);
-                        if ASPECTS.contains(&a) && a != cur {
-                            persist_settings(|s| s.cam_aspect = a.to_string());
-                            // маркер + код выхода: лончер перезапустит сервер
-                            let _ = std::fs::write(common::restart_marker_path(), a.as_bytes());
-                            crate::log(&format!(
-                                "запрошен формат камеры {}: перезапуск сервера",
-                                a
-                            ));
-                            std::process::exit(RESTART_CODE as i32);
+                    Some(Ok(Message::Text(t))) => {
+                        // текстовые команды с телефона: рукопожатие часов и настройки
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(t.as_str()) {
+                            // рукопожатие синхронизации часов: {"sync": ts} ->
+                            // {"sync_reply": ts, "server_ts": мс от эпохи}. Телефон по
+                            // нему считает offset и проставляет метки захвата в часовом
+                            // поясе сервера — иначе e2e-задержка искажается расхождением часов.
+                            if let Some(sync) = v.get("sync") {
+                                let reply = json!({
+                                    "sync_reply": sync,
+                                    "server_ts": (crate::now_f() * 1000.0) as i64,
+                                });
+                                let _ = socket.send(Message::Text(reply.to_string().into())).await;
+                            }
+                            // качество применяется на лету, без перезапуска
+                            if let Some(q) = v.get("set_quality").and_then(|x| x.as_str()) {
+                                if QUALITIES.contains(&q) {
+                                    st.jpeg_q_ms
+                                        .store((cam_jpeg_q(q) * 1000.0).round() as u32, Ordering::Relaxed);
+                                    persist_settings(|s| s.cam_quality = q.to_string());
+                                }
+                            }
+                            // формат фиксируется на старте сервера: сохраняем в settings.json
+                            // и просим лончер перезапуск (код выхода RESTART_CODE)
+                            if let Some(a) = v.get("set_aspect").and_then(|x| x.as_str()) {
+                                let cur = aspect_of(st.cfg.cam_w, st.cfg.cam_h);
+                                if ASPECTS.contains(&a) && a != cur {
+                                    persist_settings(|s| s.cam_aspect = a.to_string());
+                                    // маркер + код выхода: лончер перезапустит сервер
+                                    let _ = std::fs::write(common::restart_marker_path(), a.as_bytes());
+                                    crate::log(&format!(
+                                        "запрошен формат камеры {}: перезапуск сервера",
+                                        a
+                                    ));
+                                    std::process::exit(RESTART_CODE as i32);
+                                }
+                            }
                         }
                     }
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    Some(Ok(_)) => {}
                 }
             }
-            Ok(Message::Close(_)) | Err(_) => break,
-            _ => {}
+            role = role_rx.recv() => {
+                match role {
+                    Some(r) => {
+                        let _ = socket.send(Message::Text(r.into())).await;
+                    }
+                    // канал закрыт — клиент unregister-нут вне цикла; выходим
+                    None => break,
+                }
+            }
         }
+    }
+    // unregister; при уходе активного клиента повышаем первого резервного
+    let promoted = {
+        let mut clients = st.clients.lock().unwrap();
+        clients.retain(|(cid, _)| *cid != id);
+        clients.first().map(|c| c.0)
+    };
+    if let Some(pid) = promoted {
+        let reg = st.clients.lock().unwrap();
+        if let Some((_, tx)) = reg.iter().find(|(cid, _)| *cid == pid) {
+            let _ = tx.send("active".to_string());
+        }
+        crate::log(&format!("клиент #{} повышен до активного", pid));
     }
     crate::log("телефон отключился");
 }
