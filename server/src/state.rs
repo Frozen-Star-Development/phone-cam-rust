@@ -1,5 +1,6 @@
 // Общее состояние сервера: последние кадры, счётчики, кэш QR.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -50,6 +51,9 @@ pub struct Shared {
 pub struct AppState {
     pub shared: Arc<Mutex<Shared>>,
     pub cfg: Config,
+    /// Качество JPEG потока телефон→сервер, в тысячных (0.7 -> 700):
+    /// меняется на лету с телефона без перезапуска сервера.
+    pub jpeg_q_ms: Arc<AtomicU32>,
 }
 
 pub fn new(cam_w: u32, cam_h: u32) -> AppState {
@@ -80,6 +84,7 @@ pub fn new(cam_w: u32, cam_h: u32) -> AppState {
             cam_error: None,
             qr_cache: HashMap::new(),
         })),
+        jpeg_q_ms: Arc::new(AtomicU32::new(700)),
         cfg: Config {
             cam_w,
             cam_h,
@@ -99,6 +104,8 @@ impl AppState {
     }
 
     pub fn with_cfg(mut self, cfg: Config) -> AppState {
+        self.jpeg_q_ms
+            .store((cfg.jpeg_q * 1000.0).round() as u32, Ordering::Relaxed);
         self.cfg = cfg;
         self
     }
@@ -168,7 +175,8 @@ pub fn handle_frame(data: &[u8], st: &AppState) {
     let mut jpeg = Vec::new();
     {
         // качество превью связано с качеством потока: 0.5 -> 70, 0.7 -> 90, 0.85 -> 95
-        let pq = (st.cfg.jpeg_q * 100.0 + 20.0).round().clamp(60.0, 95.0) as u8;
+        let q = st.jpeg_q_ms.load(Ordering::Relaxed) as f64 / 1000.0;
+        let pq = (q * 100.0 + 20.0).round().clamp(60.0, 95.0) as u8;
         let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, pq);
         if enc
             .encode(&rgb, fw, fh, image::ExtendedColorType::Rgb8)

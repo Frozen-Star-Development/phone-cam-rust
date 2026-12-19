@@ -18,6 +18,16 @@ pub const TARGET_DIR_NAME: &str = "PhoneCam";
 pub const HTTP_PORT: u16 = 8444;
 /// HTTPS-порт сервера.
 pub const HTTPS_PORT: u16 = 8443;
+/// Код выхода сервера с просьбой к лончеру перезапустить его
+/// (например, формат камеры изменён с телефона — он фиксируется на старте).
+pub const RESTART_CODE: u32 = 42;
+
+/// Файл-маркер «сервер просит перезапуск»: пишется перед выходом сервера,
+/// читается и удаляется лончером (надёжнее кода выхода — объект процесса
+/// может уже не открываться).
+pub fn restart_marker_path() -> std::path::PathBuf {
+    local_appdata().join(TARGET_DIR_NAME).join("restart.requested")
+}
 /// Ссылка кнопки «Разработчику на кофе».
 pub const COFFEE_URL: &str = "https://messenger.sbrf.ru/sl/WIXgV4FgxXPzsFTqA";
 
@@ -66,6 +76,20 @@ pub fn cam_jpeg_q(quality: &str) -> f64 {
         "low" => 0.5,
         "high" => 0.85,
         _ => 0.7,
+    }
+}
+
+/// Соотношение сторон по разрешению (ближайшее из ASPECTS).
+pub fn aspect_of(w: u32, h: u32) -> &'static str {
+    let r = w as f64 / h as f64;
+    if (r - 4.0 / 3.0).abs() < 0.01 {
+        "4:3"
+    } else if (r - 1.0).abs() < 0.01 {
+        "1:1"
+    } else if (r - 9.0 / 16.0).abs() < 0.01 {
+        "9:16"
+    } else {
+        "16:9"
     }
 }
 

@@ -78,6 +78,21 @@
         <option value="640x360">360p (самое быстрое)</option>
       </select>
     </div>
+    <div class="row"><label>Формат</label>
+      <select id="aspect">
+        <option value="16:9" selected>16:9 горизонтальный</option>
+        <option value="4:3">4:3</option>
+        <option value="1:1">1:1 квадрат</option>
+        <option value="9:16">9:16 вертикальный</option>
+      </select>
+    </div>
+    <div class="row"><label>Качество</label>
+      <select id="quality">
+        <option value="low">Низкое — быстрее</option>
+        <option value="medium" selected>Среднее — баланс</option>
+        <option value="high">Высокое — лучшее</option>
+      </select>
+    </div>
     <div class="row"><label>Кадров/сек</label>
       <input type="range" id="fps" min="5" max="30" value="20">
       <span id="fpsVal" style="min-width:28px;text-align:right">20</span>
@@ -99,21 +114,49 @@ let encEma = 0; // EMA времени кодирования кадра (мс)
 let camW = 1280, camH = 720; // разрешение камеры из /config — кодируем не крупнее него
 let jpegQ = 0.7; // качество JPEG потока — из настроек ПК (/config)
 let clockOffset = 0; // часы сервера минус часы телефона (мс), из sync-рукопожатия
+let firstCfg = true;
+let hintTimer = null;
 
-fetch('/config').then(r => r.json()).then(c => {
-  const [w, h] = String(c.resolution || '').split('x').map(Number);
-  if (w > 0 && h > 0) { camW = w; camH = h; }
-  if (typeof c.quality === 'number' && c.quality >= 0.3 && c.quality <= 0.95) jpegQ = c.quality;
-  // разрешение захвата — автоматически не меньше разрешения камеры,
-  // чтобы сервер не масштабировать кадр вверх (options отсорты от больших к малым)
-  const shortSide = Math.min(camW, camH);
-  let pick = null;
-  for (const o of $('res').options) {
-    const [ow, oh] = o.value.split('x').map(Number);
-    if (Math.min(ow, oh) >= shortSide) pick = o.value;
-  }
-  if (pick) $('res').value = pick;
-}).catch(() => {});
+// настройки камеры с сервера: разрешение, качество, формат. Перечитываем
+// периодически и при переподключении — телефон всегда следует за камерой,
+// даже если настройки изменили на ПК (иначе несоответствие форматов)
+function loadConfig() {
+  return fetch('/config').then(r => r.json()).then(c => {
+    const [w, h] = String(c.resolution || '').split('x').map(Number);
+    if (w > 0 && h > 0) { camW = w; camH = h; }
+    if (typeof c.quality === 'number' && c.quality >= 0.3 && c.quality <= 0.95) jpegQ = c.quality;
+    const qk = String(c.quality_key || '');
+    if (qk && [...$('quality').options].some(o => o.value === qk)) $('quality').value = qk;
+    const ak = String(c.aspect || '');
+    if (ak && [...$('aspect').options].some(o => o.value === ak)) $('aspect').value = ak;
+    if (firstCfg) {
+      firstCfg = false;
+      // разрешение захвата — автоматически не меньше разрешения камеры,
+      // чтобы сервер не масштабировать кадр вверх (options отсорты от больших к малым)
+      const shortSide = Math.min(camW, camH);
+      let pick = null;
+      for (const o of $('res').options) {
+        const [ow, oh] = o.value.split('x').map(Number);
+        if (Math.min(ow, oh) >= shortSide) pick = o.value;
+      }
+      if (pick) $('res').value = pick;
+    }
+  }).catch(() => {});
+}
+loadConfig();
+setInterval(loadConfig, 5000);
+
+function showHint(t) {
+  $('hint').textContent = t;
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => { $('hint').textContent = ''; }, 6000);
+}
+
+// команды настроек на сервер (quality — на лету, aspect — с перезапуском камеры)
+function sendCmd(obj, hint) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+  showHint(hint);
+}
 // настройки, с которых запущен поток; при изменении элементов управления
 // появляется кнопка «Сохранить настройки» (применяется без остановки передачи)
 let curFacing = 'environment', curRes = '1280x720', savedFps = 20, pending = false;
@@ -142,6 +185,8 @@ function connect() {
     setStatus('подключено к ПК', 'on');
     // синхронизация часов с сервером: метки захвата переводим в его часовой пояс
     ws.send(JSON.stringify({ sync: Date.now() }));
+    // после переподключения подтягиваем актуальные настройки камеры
+    loadConfig();
   };
   ws.onmessage = ev => {
     try {
@@ -273,6 +318,10 @@ $('btnStop').onclick = stopCamera;
 $('fps').oninput = () => { $('fpsVal').textContent = $('fps').value; checkPending(); };
 $('facing').onchange = checkPending;
 $('res').onchange = checkPending;
+$('aspect').onchange = () => sendCmd({ set_aspect: $('aspect').value },
+  'Формат применится после перезапуска камеры — страница обновится сама через пару секунд.');
+$('quality').onchange = () => sendCmd({ set_quality: $('quality').value },
+  'Качество применено без перезапуска.');
 
 setInterval(() => {
   $('sentFps').textContent = sentCount;

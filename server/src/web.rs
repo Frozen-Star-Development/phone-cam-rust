@@ -1,4 +1,5 @@
 // HTTP-обработчики: страницы, статус, QR, MJPEG, WebSocket-поток кадров.
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
@@ -10,6 +11,11 @@ use axum::routing::get;
 use axum::Router;
 use serde_json::{json, Map, Value};
 use tokio_stream::StreamExt as _;
+
+use common::{
+    Settings, ASPECTS, QUALITIES, RESTART_CODE, TARGET_DIR_NAME, aspect_of, cam_jpeg_q,
+    local_appdata,
+};
 
 use crate::state::{handle_frame, AppState};
 
@@ -105,18 +111,41 @@ async fn status(State(st): State<AppState>) -> Response {
 }
 
 async fn config(State(st): State<AppState>) -> Response {
+    let qms = st.jpeg_q_ms.load(Ordering::Relaxed);
     let body = json!({
         "http_port": st.cfg.port,
         "https_port": st.cfg.https_port,
         "resolution": format!("{}x{}", st.cfg.cam_w, st.cfg.cam_h),
         "fps": st.cfg.cam_fps,
-        "quality": (st.cfg.jpeg_q * 100.0).round() / 100.0,
+        "quality": (qms as f64) / 1000.0,
+        "quality_key": quality_key_of(qms),
+        "aspect": aspect_of(st.cfg.cam_w, st.cfg.cam_h),
     });
     (
         [(header::CONTENT_TYPE, "application/json")],
         Body::from(body.to_string()),
     )
         .into_response()
+}
+
+/// Ключ уровня качества по thousandths (500 -> low, 700 -> medium, 850 -> high).
+fn quality_key_of(qms: u32) -> &'static str {
+    if qms <= 600 {
+        "low"
+    } else if qms <= 800 {
+        "medium"
+    } else {
+        "high"
+    }
+}
+
+/// Сохранить одно поле settings.json (изменения с телефона должны пережить
+/// перезапуск: лончер читает этот файл при старте сервера).
+fn persist_settings(f: impl FnOnce(&mut Settings)) {
+    let path = local_appdata().join(TARGET_DIR_NAME).join("settings.json");
+    let mut s = Settings::load(&path);
+    f(&mut s);
+    let _ = s.save(&path);
 }
 
 /// QR-код с адресом страницы телефона (PNG в памяти), кэш по URL.
@@ -265,17 +294,41 @@ async fn socket_handler(mut socket: WebSocket, st: AppState) {
                 let _ = tokio::task::spawn_blocking(move || handle_frame(&data, &st2)).await;
             }
             Ok(Message::Text(t)) => {
-                // рукопожатие синхронизации часов: {"sync": ts} ->
-                // {"sync_reply": ts, "server_ts": мс от эпохи}. Телефон по
-                // нему считает offset и проставляет метки захвата в часовом
-                // поясе сервера — иначе e2e-задержка искажается расхождением часов.
+                // текстовые команды с телефона: рукопожатие часов и настройки
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(t.as_str()) {
+                    // рукопожатие синхронизации часов: {"sync": ts} ->
+                    // {"sync_reply": ts, "server_ts": мс от эпохи}. Телефон по
+                    // нему считает offset и проставляет метки захвата в часовом
+                    // поясе сервера — иначе e2e-задержка искажается расхождением часов.
                     if let Some(sync) = v.get("sync") {
                         let reply = json!({
                             "sync_reply": sync,
                             "server_ts": (crate::now_f() * 1000.0) as i64,
                         });
                         let _ = socket.send(Message::Text(reply.to_string().into())).await;
+                    }
+                    // качество применяется на лету, без перезапуска
+                    if let Some(q) = v.get("set_quality").and_then(|x| x.as_str()) {
+                        if QUALITIES.contains(&q) {
+                            st.jpeg_q_ms
+                                .store((cam_jpeg_q(q) * 1000.0).round() as u32, Ordering::Relaxed);
+                            persist_settings(|s| s.cam_quality = q.to_string());
+                        }
+                    }
+                    // формат фиксируется на старте сервера: сохраняем в settings.json
+                    // и просим лончер перезапуск (код выхода RESTART_CODE)
+                    if let Some(a) = v.get("set_aspect").and_then(|x| x.as_str()) {
+                        let cur = aspect_of(st.cfg.cam_w, st.cfg.cam_h);
+                        if ASPECTS.contains(&a) && a != cur {
+                            persist_settings(|s| s.cam_aspect = a.to_string());
+                            // маркер + код выхода: лончер перезапустит сервер
+                            let _ = std::fs::write(common::restart_marker_path(), a.as_bytes());
+                            crate::log(&format!(
+                                "запрошен формат камеры {}: перезапуск сервера",
+                                a
+                            ));
+                            std::process::exit(RESTART_CODE as i32);
+                        }
                     }
                 }
             }

@@ -21,8 +21,8 @@ use common::loc;
 use common::win;
 use common::{
     local_appdata, exe_dir, Settings, cam_dims, cam_jpeg_q, ASPECTS, QUALITIES, CAM_NAME, CLSID,
-    CATEGORY_VIDEO_IN, COFFEE_URL, HTTP_PORT, HTTPS_PORT, RUN_VALUE_NAME, SERVER_EXE,
-    TARGET_DIR_NAME,
+    CATEGORY_VIDEO_IN, COFFEE_URL, HTTP_PORT, HTTPS_PORT, RESTART_CODE, RUN_VALUE_NAME,
+    SERVER_EXE, TARGET_DIR_NAME,
 };
 
 use eframe::egui::{
@@ -53,6 +53,16 @@ const GRAY3: RGB3 = [154, 161, 171];
 
 fn rgb3(c: RGB3) -> Color32 {
     Color32::from_rgb(c[0], c[1], c[2])
+}
+
+// Отладочный журнал лончера (launcher-debug.log рядом с settings.json):
+// события жизненного цикла сервера — для диагностики перезапусков
+fn dbg(msg: &str) {
+    use std::io::Write;
+    let path = local_appdata().join(TARGET_DIR_NAME).join("launcher-debug.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{}", msg);
+    }
 }
 
 fn font(size: f32, bold: bool) -> FontId {
@@ -240,6 +250,9 @@ struct UiState {
     state_args: Vec<String>,
     state_color: RGB3,
     server_pid: Option<u32>,
+    // дескриптор процесса сервера: держим до чтения кода выхода (после
+    // выхода процесса объект жив, пока открыт хоть один хендл)
+    server_child: Option<std::process::Child>,
     phone_key: String,
     phone_args: Vec<String>,
     phone_color: RGB3,
@@ -273,6 +286,7 @@ impl UiState {
             state_args: vec![],
             state_color: GRAY3,
             server_pid: None,
+            server_child: None,
             phone_key: "bc_waiting".into(),
             phone_args: vec![],
             phone_color: GRAY3,
@@ -341,13 +355,18 @@ fn cam_jpeg_q_snapshot(state: &Arc<Mutex<UiState>>) -> f64 {
 
 fn start_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, base_dir: &Path, target: &Path) {
     {
-        let st = state.lock().unwrap();
+        let mut st = state.lock().unwrap();
+        // settings.json на диске — источник истины: телефон мог изменить
+        // формат/качество с момента запуска лончера
+        st.settings = Settings::load(&target.join("settings.json"));
         if st.server_pid.map(win::pid_alive).unwrap_or(false) {
+            dbg("start_server: already running");
             return;
         }
     }
     let server_exe = base_dir.join(SERVER_EXE);
     if !server_exe.exists() {
+        dbg("start_server: server exe missing");
         let mut st = state.lock().unwrap();
         append_log(&mut st, "log_server_missing", &[], RED3);
         set_state(&mut st, "log_server_missing2", &[], GRAY3);
@@ -367,6 +386,7 @@ fn start_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, base_dir: &Pat
     let server_exe2 = server_exe.clone();
     let base2 = base_dir.to_path_buf();
     let target2 = target.to_path_buf();
+    let mut saved_child: Option<std::process::Child> = None;
     std::thread::spawn(move || {
         let mut err: Option<String> = None;
         let mut pid: Option<u32> = None;
@@ -397,22 +417,28 @@ fn start_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, base_dir: &Pat
                 Ok(c) => {
                     let pid0 = c.id();
                     assign_to_job(pid0);
-                    // Child намеренно брошен: следим по PID
+                    // Child сохраняем: его хендл держит объект процесса живым,
+                    // чтобы позже прочитать код выхода (например, запрос перезапуска)
+                    saved_child = Some(c);
                     pid = Some(pid0);
                 }
                 Err(e) => err = Some(e.to_string()),
             }
         }
         let mut st = state2.lock().unwrap();
+        st.server_child = saved_child.take();
         if let Some(e) = err {
+            dbg(&format!("start_server: failed {}", e));
             st.busy = None;
             append_log(&mut st, "log_start_failed", &[e.as_str()], RED3);
             set_state(&mut st, "status_off", &[], GRAY3);
         } else if port_busy {
+            dbg("start_server: port busy");
             st.busy = None;
             append_log(&mut st, "log_port_busy", &[], RED3);
             set_state(&mut st, "status_port_busy", &[], YELLOW3);
         } else if let Some(p) = pid {
+            dbg(&format!("start_server: spawned {}", p));
             st.server_pid = Some(p);
             set_state(&mut st, "status_starting", &[], YELLOW3);
             set_log(&mut st, "log_enabled", &[], GREEN3);
@@ -443,6 +469,7 @@ fn stop_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, interactive: bo
         let _ = cmd_hidden("taskkill", &["/PID", pid_s.as_str(), "/T", "/F"]).status();
         win::wait_pid_exit(pid, 3000);
         let mut st = state.lock().unwrap();
+        st.server_child = None;
         set_state(&mut st, "status_off", &[], GRAY3);
         return;
     }
@@ -473,6 +500,7 @@ fn stop_server(state: &Arc<Mutex<UiState>>, ctx: &egui::Context, interactive: bo
             guard += 1;
         }
         let mut st = state2.lock().unwrap();
+        st.server_child = None;
         st.busy = None;
         set_state(&mut st, "status_off", &[], GRAY3);
         set_log(&mut st, "log_disabled", &[], GRAY3);
@@ -522,8 +550,26 @@ fn poll_loop(state: Arc<Mutex<UiState>>, ctx: egui::Context, stop: Arc<AtomicBoo
             let mut st = state.lock().unwrap();
             if let Some(p) = pid {
                 if !win::pid_alive(p) {
-                    append_log(&mut st, "log_crash", &[], RED3);
                     st.server_pid = None;
+                    let marker = common::restart_marker_path();
+                    let code = win::exit_code(p);
+                    dbg(&format!("poll: server {} died, exit={:?}, marker={}", p, code, marker.exists()));
+                    if code == Some(RESTART_CODE) || marker.exists() {
+                        // телефон запросил новый формат камеры: настройки уже на
+                        // диске — тихо перезапускаем сервер с новыми параметрами
+                        let _ = std::fs::remove_file(&marker);
+                        st.settings = Settings::load(
+                            &local_appdata().join(TARGET_DIR_NAME).join("settings.json"),
+                        );
+                        drop(st);
+                        let base = exe_dir();
+                        let target = local_appdata().join(TARGET_DIR_NAME);
+                        dbg("poll: restarting server");
+                        start_server(&state, &ctx, &base, &target);
+                        continue;
+                    }
+                    append_log(&mut st, "log_crash", &[], RED3);
+                    st.server_child = None;
                     set_state(&mut st, "status_off", &[], GRAY3);
                     clear_connection_info(&mut st);
                 }
@@ -1070,6 +1116,8 @@ impl App {
     fn open_settings(&mut self, ctx: &egui::Context) {
         self.show_window(ctx);
         let mut st = self.state.lock().unwrap();
+        // актуальные значения с диска — их мог изменить телефон
+        st.settings = Settings::load(&self.target.join("settings.json"));
         st.draft = Draft::from_settings(&st.settings);
         st.settings_open = true;
     }

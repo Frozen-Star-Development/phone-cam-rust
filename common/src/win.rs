@@ -236,6 +236,24 @@ pub fn pid_alive(pid: u32) -> bool {
     }
 }
 
+/// Код выхода завершившегося процесса (None — недоступен).
+pub fn exit_code(pid: u32) -> Option<u32> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if h.is_null() {
+            return None;
+        }
+        let mut code = 0u32;
+        let r = GetExitCodeProcess(h, &mut code);
+        CloseHandle(h);
+        if r != 0 {
+            Some(code)
+        } else {
+            None
+        }
+    }
+}
+
 /// Ждёт выхода процесса до timeout_ms миллисекунд. True — exited.
 pub fn wait_pid_exit(pid: u32, timeout_ms: u32) -> bool {
     let start = std::time::Instant::now();

@@ -209,7 +209,7 @@ async fn cam_loop(st: state::AppState, vcam: Arc<Mutex<Option<vcam::VCam>>>, cfg
                     let s = st.lock();
                     (s.latest_rgb.clone(), s.stats.last_ts)
                 };
-                let stale = last_ts == 0.0 || (now_f() - last_ts) > 2.0;
+                let stale = last_ts == 0.0 || (now_f() - last_ts) > 4.0;
                 if stale {
                     // телефон не передаёт кадры — показываем на камере надпись
                     if !was_stale {
