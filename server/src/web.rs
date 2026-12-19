@@ -158,8 +158,9 @@ fn make_qr_png(url: &str) -> Option<Vec<u8>> {
             if code[(mx, my)] == qrcode::types::Color::Dark {
                 for by in 0..box_px {
                     for bx in 0..box_px {
-                        let x = border + mx * box_px + bx;
-                        let y = border + my * box_px + by;
+                        // border — в модулях (quiet zone), как box_size/border у qrcode (Python)
+                        let x = (border + mx) * box_px + bx;
+                        let y = (border + my) * box_px + by;
                         let idx = (y * size + x) * 3;
                         img[idx] = 0x0b;
                         img[idx + 1] = 0x0d;
