@@ -84,6 +84,7 @@
     </div>
     <div class="stats">
       <span>отправлено: <b id="sentFps">0</b> к/с</span>
+      <span>кодирование: <b id="encMs">—</b> мс</span>
       <span>захват: <b id="capRes">—</b></span>
     </div>
     <div class="hint" id="hint"></div>
@@ -94,6 +95,7 @@
 const $ = id => document.getElementById(id);
 const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { alpha: false });
 let ws = null, stream = null, running = false, timer = null, sentCount = 0, httpsPort = 8443;
+let encEma = 0; // EMA времени кодирования кадра (мс)
 // настройки, с которых запущен поток; при изменении элементов управления
 // появляется кнопка «Сохранить настройки» (применяется без остановки передачи)
 let curFacing = 'environment', curRes = '1280x720', savedFps = 20, pending = false;
@@ -169,10 +171,24 @@ function loop() {
   const t0 = performance.now();
   if (ws && ws.readyState === WebSocket.OPEN && video.readyState >= 2 && video.videoWidth) {
     if (canvas.width !== video.videoWidth) { canvas.width = video.videoWidth; canvas.height = video.videoHeight; }
+    const capTs = Date.now(); // метка захвата для e2e-замера на сервере
     ctx.drawImage(video, 0, 0);
     canvas.toBlob(blob => {
+      const encMs = performance.now() - t0;
+      encEma = encEma ? 0.8 * encEma + 0.2 * encMs : encMs;
       if (blob && ws && ws.readyState === WebSocket.OPEN) {
-        blob.arrayBuffer().then(buf => { if (ws.readyState === WebSocket.OPEN) { ws.send(buf); sentCount++; } });
+        blob.arrayBuffer().then(buf => {
+          if (ws.readyState === WebSocket.OPEN) {
+            // заголовок: b'PCT1' + u64 LE метка захвата (мс от эпохи) + JPEG
+            const out = new Uint8Array(12 + buf.byteLength);
+            out[0] = 0x50; out[1] = 0x43; out[2] = 0x54; out[3] = 0x31; // 'PCT1'
+            const dv = new DataView(out.buffer);
+            dv.setUint32(4, capTs >>> 0, true);
+            dv.setUint32(8, Math.floor(capTs / 4294967296), true);
+            out.set(new Uint8Array(buf), 12);
+            ws.send(out.buffer); sentCount++;
+          }
+        });
       }
       schedule(t0);
     }, 'image/jpeg', 0.7);
@@ -222,6 +238,7 @@ $('res').onchange = checkPending;
 setInterval(() => {
   $('sentFps').textContent = sentCount;
   sentCount = 0;
+  $('encMs').textContent = encEma ? Math.round(encEma) : '—';
   $('capRes').textContent = video.videoWidth ? video.videoWidth + '×' + video.videoHeight : '—';
 }, 1000);
 

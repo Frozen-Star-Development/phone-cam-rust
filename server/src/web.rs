@@ -77,6 +77,19 @@ async fn status(State(st): State<AppState>) -> Response {
     m.insert("cam_frames_sent".into(), json!(s.cam_frames_sent));
     m.insert("recv_fps".into(), json!(recv_fps));
     m.insert("src_resolution".into(), json!(src_resolution));
+    // телеметрия задержек (EMA, мс; 0 — нет данных)
+    let r1 = |x: f64| (x * 10.0).round() / 10.0;
+    m.insert(
+        "latency_ms".into(),
+        json!({
+            "decode": r1(s.stats.proc_decode_ms),
+            "crop": r1(s.stats.proc_crop_ms),
+            "encode": r1(s.stats.proc_encode_ms),
+            "total": r1(s.stats.proc_total_ms),
+            "e2e": r1(s.stats.e2e_ms),
+            "cam_age": r1(s.stats.cam_age_ms),
+        }),
+    );
     if let Some(ip) = &st.cfg.lan_ip {
         m.insert("phone_url".into(), json!(format!("http://{}:{}", ip, st.cfg.port)));
         m.insert(

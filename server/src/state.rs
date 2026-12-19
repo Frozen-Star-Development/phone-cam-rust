@@ -1,6 +1,7 @@
 // Общее состояние сервера: последние кадры, счётчики, кэш QR.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::Config;
 
@@ -11,6 +12,24 @@ pub struct Stats {
     pub last_ts: f64,
     pub src_w: u32,
     pub src_h: u32,
+    // телеметрия задержек (EMA, мс; 0 — нет данных)
+    pub proc_decode_ms: f64,
+    pub proc_crop_ms: f64,
+    pub proc_encode_ms: f64,
+    pub proc_total_ms: f64,
+    pub e2e_ms: f64,
+    pub cam_age_ms: f64,
+}
+
+/// EMA-сглаживание (0 — первый замер принимает значение как есть).
+fn ema(cur: &mut f64, next: f64) {
+    *cur = if *cur <= 0.0 { next } else { 0.8 * *cur + 0.2 * next };
+}
+
+/// Возраст кадра в момент отправки в камеру (EMA, мс).
+pub fn note_cam_age(st: &AppState, age_ms: f64) {
+    let mut s = st.lock();
+    ema(&mut s.stats.cam_age_ms, age_ms);
 }
 
 pub struct Shared {
@@ -47,6 +66,12 @@ pub fn new(cam_w: u32, cam_h: u32) -> AppState {
                 last_ts: 0.0,
                 src_w: 0,
                 src_h: 0,
+                proc_decode_ms: 0.0,
+                proc_crop_ms: 0.0,
+                proc_encode_ms: 0.0,
+                proc_total_ms: 0.0,
+                e2e_ms: 0.0,
+                cam_age_ms: 0.0,
             },
             recv_fps: 0.0,
             prev_frame_ts: 0.0,
@@ -94,16 +119,30 @@ pub fn set_cam_error(st: &AppState, err: &str) {
     s.cam_error = Some(err.to_string());
 }
 
-/// Обработка кадра с телефона: декод JPEG, центрированная обрезка под пропорции
-/// камеры, resize, JPEG для превью, счётчики и сглаженный fps (порт handle_frame).
+/// Обработка кадра с телефона: заголовок PCT1 (метка захвата), декод JPEG,
+/// центрированная обрезка под пропорции камеры, resize, JPEG для превью,
+/// счётчики, сглаженный fps и телеметрия задержек (порт handle_frame).
 pub fn handle_frame(data: &[u8], st: &AppState) {
-    let img = match image::load_from_memory(data) {
+    let t_start = Instant::now();
+    // Заголовок: b"PCT1" + u64 LE — метка захвата на телефоне (мс от эпохи).
+    // Нет заголовка — старый формат (голый JPEG), обратная совместимость.
+    let mut cap_ts_ms: Option<u64> = None;
+    let jpeg_data: &[u8] = if data.len() > 12 && &data[0..4] == b"PCT1" {
+        cap_ts_ms = Some(u64::from_le_bytes(data[4..12].try_into().unwrap()));
+        &data[12..]
+    } else {
+        data
+    };
+
+    let img = match image::load_from_memory(jpeg_data) {
         Ok(i) => i.to_rgb8(),
         Err(e) => {
             crate::log(&format!("ошибка обработки кадра: {}", e));
             return;
         }
     };
+    let ms_decode = t_start.elapsed().as_secs_f64() * 1000.0;
+
     let (sw, sh) = img.dimensions();
     let target = st.cfg.cam_w as f64 / st.cfg.cam_h as f64;
     let ratio = sw as f64 / sh as f64;
@@ -122,6 +161,7 @@ pub fn handle_frame(data: &[u8], st: &AppState) {
         st.cfg.cam_h,
         image::imageops::FilterType::Lanczos3,
     );
+    let ms_crop = t_start.elapsed().as_secs_f64() * 1000.0 - ms_decode;
     let (fw, fh) = fitted.dimensions();
     let rgb = fitted.into_raw();
     let mut jpeg = Vec::new();
@@ -134,9 +174,23 @@ pub fn handle_frame(data: &[u8], st: &AppState) {
             return;
         }
     }
+    let ms_encode = t_start.elapsed().as_secs_f64() * 1000.0 - ms_decode - ms_crop;
+    let ms_total = t_start.elapsed().as_secs_f64() * 1000.0;
 
     let now = crate::now_f();
     let mut s = st.lock();
+    ema(&mut s.stats.proc_decode_ms, ms_decode);
+    ema(&mut s.stats.proc_crop_ms, ms_crop);
+    ema(&mut s.stats.proc_encode_ms, ms_encode);
+    ema(&mut s.stats.proc_total_ms, ms_total);
+    // e2e: от метки захвата на телефоне до обработки на ПК. Часы устройств
+    // могут расходиться — принимаем только правдоподобные значения (0..60 с).
+    if let Some(ts) = cap_ts_ms {
+        let e2e = now * 1000.0 - ts as f64;
+        if e2e >= 0.0 && e2e < 60_000.0 {
+            ema(&mut s.stats.e2e_ms, e2e);
+        }
+    }
     s.latest_rgb = Some(Arc::new(rgb));
     s.latest_jpeg = Some(Arc::new(jpeg));
     s.stats.frames += 1;

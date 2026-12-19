@@ -233,6 +233,8 @@ async fn cam_loop(st: state::AppState, vcam: Arc<Mutex<Option<vcam::VCam>>>, cfg
                             } else {
                                 st.lock().cam_frames_sent += 1;
                                 last = Some(r);
+                                // возраст кадра: от получения с телефона до отправки в камеру
+                                state::note_cam_age(&st, (crate::now_f() - last_ts) * 1000.0);
                             }
                         }
                     }
