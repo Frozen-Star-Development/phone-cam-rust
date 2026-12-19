@@ -1,4 +1,4 @@
-// AUTO-GENERATED from Loc.cs — не править вручную; источник: ../Loc.cs
+// AUTO-GENERATED из Loc.cs (tools/gen_loc.py) — не править вручную; источник: ../../Loc.cs
 // Таблицы перевода: 10 языков, плейсхолдеры вида {0}, {1}.
 
 pub const CODES: [&str; 10] = ["en", "ru", "es", "fr", "pt", "ar", "zh", "hi", "bn", "ur"];
@@ -19,7 +19,7 @@ pub fn display_name(code: &str) -> &'static str {
     }
 }
 
-static EN: [(&str, &str); 55] = [
+static EN: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — phone camera on PC"),
     ("status_off", "Phone Cam: off"),
     ("status_off_hint", "Phone Cam is off — autostart can be enabled in Settings"),
@@ -70,6 +70,12 @@ static EN: [(&str, &str); 55] = [
     ("set_min_tray", "Minimize to tray when closing the window"),
     ("set_auto_server", "Turn on Phone Cam automatically at startup"),
     ("set_language", "Interface language"),
+    ("set_cam_format", "Aspect ratio"),
+    ("set_cam_quality", "Quality"),
+    ("q_low", "Low — fastest"),
+    ("q_medium", "Medium — balanced"),
+    ("q_high", "High — best"),
+    ("set_cam_restart", "Changing aspect ratio or quality restarts the camera"),
     ("set_info", "Phone Cam keeps working in the tray: camera and broadcast are not interrupted.\nExit: right-click the tray icon → “Exit”."),
     ("btn_save", "Save"),
     ("btn_cancel", "Cancel"),
@@ -77,7 +83,7 @@ static EN: [(&str, &str); 55] = [
     ("log_saved", "Settings saved."),
 ];
 
-static RU: [(&str, &str); 55] = [
+static RU: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — камера телефона на ПК"),
     ("status_off", "Phone Cam: выключен"),
     ("status_off_hint", "Phone Cam выключен — автозапуск можно включить в «Настройках»"),
@@ -128,6 +134,12 @@ static RU: [(&str, &str); 55] = [
     ("set_min_tray", "Сворачивать в трей при закрытии окна"),
     ("set_auto_server", "Включать Phone Cam автоматически при запуске программы"),
     ("set_language", "Язык интерфейса"),
+    ("set_cam_format", "Соотношение сторон"),
+    ("set_cam_quality", "Качество"),
+    ("q_low", "Низкое — быстрее"),
+    ("q_medium", "Среднее — баланс"),
+    ("q_high", "Высокое — лучшее"),
+    ("set_cam_restart", "Изменение соотношения сторон или качества перезапустит камеру"),
     ("set_info", "В трее Phone Cam продолжает работать: камера и трансляция не прерываются.\nВыход: правый клик по значку в трее → «Выход»."),
     ("btn_save", "Сохранить"),
     ("btn_cancel", "Отмена"),
@@ -135,7 +147,7 @@ static RU: [(&str, &str); 55] = [
     ("log_saved", "Настройки сохранены."),
 ];
 
-static ES: [(&str, &str); 55] = [
+static ES: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — cámara del teléfono en el PC"),
     ("status_off", "Phone Cam: desactivado"),
     ("status_off_hint", "Phone Cam está desactivado — el inicio automático se puede activar en Ajustes"),
@@ -186,6 +198,12 @@ static ES: [(&str, &str); 55] = [
     ("set_min_tray", "Minimizar a la bandeja al cerrar la ventana"),
     ("set_auto_server", "Activar Phone Cam automáticamente al iniciar el programa"),
     ("set_language", "Idioma de la interfaz"),
+    ("set_cam_format", "Relación de aspecto"),
+    ("set_cam_quality", "Calidad"),
+    ("q_low", "Baja — más rápida"),
+    ("q_medium", "Media — equilibrada"),
+    ("q_high", "Alta — la mejor"),
+    ("set_cam_restart", "Cambiar la relación de aspecto o la calidad reinicia la cámara"),
     ("set_info", "Phone Cam sigue funcionando en la bandeja: la cámara y la transmisión no se interrumpen.\nSalir: clic derecho en el icono de la bandeja → «Salir»."),
     ("btn_save", "Guardar"),
     ("btn_cancel", "Cancelar"),
@@ -193,7 +211,7 @@ static ES: [(&str, &str); 55] = [
     ("log_saved", "Ajustes guardados."),
 ];
 
-static FR: [(&str, &str); 55] = [
+static FR: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — caméra du téléphone sur PC"),
     ("status_off", "Phone Cam : désactivé"),
     ("status_off_hint", "Phone Cam est désactivé — le lancement automatique peut être activé dans Réglages"),
@@ -244,6 +262,12 @@ static FR: [(&str, &str); 55] = [
     ("set_min_tray", "Réduire dans la zone de notification à la fermeture"),
     ("set_auto_server", "Activer Phone Cam automatiquement au démarrage du programme"),
     ("set_language", "Langue de l'interface"),
+    ("set_cam_format", "Format de l'image"),
+    ("set_cam_quality", "Qualité"),
+    ("q_low", "Basse — la plus rapide"),
+    ("q_medium", "Moyenne — équilibrée"),
+    ("q_high", "Haute — la meilleure"),
+    ("set_cam_restart", "Changer le format ou la qualité redémarre la caméra"),
     ("set_info", "Phone Cam continue de fonctionner dans la zone de notification : caméra et diffusion ne sont pas interrompues.\nQuitter : clic droit sur l'icône → « Quitter »."),
     ("btn_save", "Enregistrer"),
     ("btn_cancel", "Annuler"),
@@ -251,7 +275,7 @@ static FR: [(&str, &str); 55] = [
     ("log_saved", "Réglages enregistrés."),
 ];
 
-static PT: [(&str, &str); 55] = [
+static PT: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — câmera do telefone no PC"),
     ("status_off", "Phone Cam: desativado"),
     ("status_off_hint", "Phone Cam está desativado — a inicialização automática pode ser ativada em Configurações"),
@@ -302,6 +326,12 @@ static PT: [(&str, &str); 55] = [
     ("set_min_tray", "Minimizar para a bandeja ao fechar a janela"),
     ("set_auto_server", "Ativar Phone Cam automaticamente ao iniciar o programa"),
     ("set_language", "Idioma da interface"),
+    ("set_cam_format", "Proporção da imagem"),
+    ("set_cam_quality", "Qualidade"),
+    ("q_low", "Baixa — mais rápida"),
+    ("q_medium", "Média — equilibrada"),
+    ("q_high", "Alta — a melhor"),
+    ("set_cam_restart", "Alterar a proporção ou a qualidade reinicia a câmera"),
     ("set_info", "Phone Cam continua na bandeja: câmera e transmissão não são interrompidas.\nSair: clique direito no ícone da bandeja → «Sair»."),
     ("btn_save", "Salvar"),
     ("btn_cancel", "Cancelar"),
@@ -309,7 +339,7 @@ static PT: [(&str, &str); 55] = [
     ("log_saved", "Configurações salvas."),
 ];
 
-static AR: [(&str, &str); 55] = [
+static AR: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — كاميرا الهاتف على جهاز الكمبيوتر"),
     ("status_off", "Phone Cam: متوقف"),
     ("status_off_hint", "Phone Cam متوقف — يمكن تشغيل بدء التشغيل التلقائي من الإعدادات"),
@@ -360,6 +390,12 @@ static AR: [(&str, &str); 55] = [
     ("set_min_tray", "التصغير إلى صينية النظام عند إغلاق النافذة"),
     ("set_auto_server", "تشغيل Phone Cam تلقائيًا عند بدء البرنامج"),
     ("set_language", "لغة الواجهة"),
+    ("set_cam_format", "نسبة الأبعاد"),
+    ("set_cam_quality", "الجودة"),
+    ("q_low", "منخفضة — الأسرع"),
+    ("q_medium", "متوسطة — متوازنة"),
+    ("q_high", "عالية — الأفضل"),
+    ("set_cam_restart", "تغيير نسبة الأبعاد أو الجودة يعيد تشغيل الكاميرا"),
     ("set_info", "يستمر Phone Cam بالعمل في صينية النظام: الكاميرا والبث لا ينقطعان.\nالخروج: انقر بزر الفأرة الأيمن على الأيقونة ← «خروج»."),
     ("btn_save", "حفظ"),
     ("btn_cancel", "إلغاء"),
@@ -367,7 +403,7 @@ static AR: [(&str, &str); 55] = [
     ("log_saved", "تم حفظ الإعدادات."),
 ];
 
-static ZH: [(&str, &str); 55] = [
+static ZH: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — 手机摄像头在电脑上"),
     ("status_off", "Phone Cam：已关闭"),
     ("status_off_hint", "Phone Cam 已关闭 — 可在设置中启用开机自启"),
@@ -418,6 +454,12 @@ static ZH: [(&str, &str); 55] = [
     ("set_min_tray", "关闭窗口时最小化到托盘"),
     ("set_auto_server", "程序启动时自动开启 Phone Cam"),
     ("set_language", "界面语言"),
+    ("set_cam_format", "画面比例"),
+    ("set_cam_quality", "画质"),
+    ("q_low", "低 — 最快"),
+    ("q_medium", "中 — 均衡"),
+    ("q_high", "高 — 最佳"),
+    ("set_cam_restart", "更改画面比例或画质将重启相机"),
     ("set_info", "Phone Cam 在托盘区继续运行：摄像头和传输不会中断。\n退出：右键单击托盘图标 → 「退出」。"),
     ("btn_save", "保存"),
     ("btn_cancel", "取消"),
@@ -425,7 +467,7 @@ static ZH: [(&str, &str); 55] = [
     ("log_saved", "设置已保存。"),
 ];
 
-static HI: [(&str, &str); 55] = [
+static HI: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — PC पर फ़ोन कैमरा"),
     ("status_off", "Phone Cam: बंद"),
     ("status_off_hint", "Phone Cam बंद है — सेटिंग्स में ऑटोस्टार्ट चालू किया जा सकता है"),
@@ -476,6 +518,12 @@ static HI: [(&str, &str); 55] = [
     ("set_min_tray", "विंडो बंद करने पर ट्रे में मिनिमाइज़ करें"),
     ("set_auto_server", "प्रोग्राम शुरू होते ही Phone Cam चालू करें"),
     ("set_language", "इंटरफ़ेस भाषा"),
+    ("set_cam_format", "आस्पेक्ट अनुपात"),
+    ("set_cam_quality", "क्वालिटी"),
+    ("q_low", "कम — सबसे तेज़"),
+    ("q_medium", "मध्यम — संतुलित"),
+    ("q_high", "उच्च — सबसे अच्छी"),
+    ("set_cam_restart", "आस्पेक्ट अनुपात या क्वालिटी बदलने से कैमरा पुनः शुरू होगा"),
     ("set_info", "Phone Cam ट्रे में काम जारी रखता है: कैमरा और प्रसारण नहीं रुकते।\nबंद करना: ट्रे आइकन पर राइट-क्लिक → «बंद करें»।"),
     ("btn_save", "सहेजें"),
     ("btn_cancel", "रद्द करें"),
@@ -483,7 +531,7 @@ static HI: [(&str, &str); 55] = [
     ("log_saved", "सेटिंग्स सहेजी गईं।"),
 ];
 
-static BN: [(&str, &str); 55] = [
+static BN: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — পিসিতে ফোনের ক্যামেরা"),
     ("status_off", "Phone Cam: বন্ধ"),
     ("status_off_hint", "Phone Cam বন্ধ — সেটিংসে অটোস্টার্ট চালু করা যাবে"),
@@ -534,6 +582,12 @@ static BN: [(&str, &str); 55] = [
     ("set_min_tray", "উইন্ডো বন্ধে ট্রেতে মিনিমাইজ করুন"),
     ("set_auto_server", "প্রোগ্রাম শুরুতেই Phone Cam চালু করুন"),
     ("set_language", "ইন্টারফেস ভাষা"),
+    ("set_cam_format", "আসপেক্ট অনুপাত"),
+    ("set_cam_quality", "কোয়ালিটি"),
+    ("q_low", "কম — দ্রুততম"),
+    ("q_medium", "মাঝারি — ভারসাম্যপূর্ণ"),
+    ("q_high", "উচ্চ — সেরা"),
+    ("set_cam_restart", "আসপেক্ট অনুপাত বা কোয়ালিটি বদলালে ক্যামেরা রিস্টার্ট হবে"),
     ("set_info", "Phone Cam ট্রেতে কাজ চালিয়ে যায়: ক্যামেরা ও স্ট্রিম বাধাপ্রাপ্ত হয় না।\nপ্রস্থান: ট্রে আইকনে রাইট-ক্লিক → «প্রস্থান»।"),
     ("btn_save", "সংরক্ষণ"),
     ("btn_cancel", "বাতিল"),
@@ -541,7 +595,7 @@ static BN: [(&str, &str); 55] = [
     ("log_saved", "সেটিংস সংরক্ষিত।"),
 ];
 
-static UR: [(&str, &str); 55] = [
+static UR: [(&str, &str); 61] = [
     ("tray_tip", "Phone Cam — پی سی پر فون کیمرہ"),
     ("status_off", "Phone Cam: بند"),
     ("status_off_hint", "Phone Cam بند ہے — سیٹنگز میں آٹو اسٹارٹ چالو کیا جا سکتا ہے"),
@@ -592,6 +646,12 @@ static UR: [(&str, &str); 55] = [
     ("set_min_tray", "ونڈو بند کرنے پر ٹرے میں منمائز کریں"),
     ("set_auto_server", "پروگرام شروع ہوتے ہی Phone Cam چالو کریں"),
     ("set_language", "انٹرفیس زبان"),
+    ("set_cam_format", "اسپیکٹ تناسب"),
+    ("set_cam_quality", "معیار"),
+    ("q_low", "کم — تیز ترین"),
+    ("q_medium", "درمیانی — متوازن"),
+    ("q_high", "اعلیٰ — بہترین"),
+    ("set_cam_restart", "اسپیکٹ تناسب یا معیار بدلنے سے کیمرہ دوبارہ شروع ہوگا"),
     ("set_info", "Phone Cam ٹرے میں کام جاری رکھتا ہے: کیمرہ اور برانڈنگ نہیں رکتے۔\nخروج: ٹرے آئیکن پر رائٹ کلک → «خروج»۔"),
     ("btn_save", "محفوظ کریں"),
     ("btn_cancel", "منسوخ"),
@@ -615,7 +675,7 @@ fn table(code: &str) -> &'static [(&'static str, &'static str)] {
     }
 }
 
-/// Перевод строки: текущий язык, при отсутствии ключа — английский, иначе ключ.
+/// Перевод строки: таблица языка, затем EN, затем сам ключ как есть.
 pub fn t(lang: &str, key: &str) -> String {
     for &(k, s) in table(lang) {
         if k == key {
@@ -630,7 +690,7 @@ pub fn t(lang: &str, key: &str) -> String {
     key.to_string()
 }
 
-/// Перевод с подстановкой аргументов в плейсхолдеры {0}, {1}, ...
+/// Перевод с подстановкой аргументов в плейсхолдеры вида {0}, {1}, ...
 pub fn f(lang: &str, key: &str, args: &[&str]) -> String {
     let mut s = t(lang, key);
     for (i, a) in args.iter().enumerate() {

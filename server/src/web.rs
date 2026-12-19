@@ -110,6 +110,7 @@ async fn config(State(st): State<AppState>) -> Response {
         "https_port": st.cfg.https_port,
         "resolution": format!("{}x{}", st.cfg.cam_w, st.cfg.cam_h),
         "fps": st.cfg.cam_fps,
+        "quality": (st.cfg.jpeg_q * 100.0).round() / 100.0,
     });
     (
         [(header::CONTENT_TYPE, "application/json")],

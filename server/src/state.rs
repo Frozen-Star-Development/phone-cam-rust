@@ -84,6 +84,7 @@ pub fn new(cam_w: u32, cam_h: u32) -> AppState {
             cam_w,
             cam_h,
             cam_fps: 20.0,
+            jpeg_q: 0.7,
             port: 8444,
             https_port: 8443,
             lan_ip: None,
@@ -166,7 +167,9 @@ pub fn handle_frame(data: &[u8], st: &AppState) {
     let rgb = fitted.into_raw();
     let mut jpeg = Vec::new();
     {
-        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90);
+        // качество превью связано с качеством потока: 0.5 -> 70, 0.7 -> 90, 0.85 -> 95
+        let pq = (st.cfg.jpeg_q * 100.0 + 20.0).round().clamp(60.0, 95.0) as u8;
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, pq);
         if enc
             .encode(&rgb, fw, fh, image::ExtendedColorType::Rgb8)
             .is_err()

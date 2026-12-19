@@ -33,6 +33,40 @@ pub struct Settings {
     pub minimize_to_tray: bool,
     pub auto_start_server: bool,
     pub language: String,
+    /// Соотношение сторон виртуальной камеры: "16:9" | "4:3" | "1:1" | "9:16".
+    pub cam_aspect: String,
+    /// Качество виртуальной камеры: "low" | "medium" | "high".
+    pub cam_quality: String,
+}
+
+/// Доступные соотношения сторон виртуальной камеры.
+pub const ASPECTS: [&str; 4] = ["16:9", "4:3", "1:1", "9:16"];
+/// Доступные уровни качества.
+pub const QUALITIES: [&str; 3] = ["low", "medium", "high"];
+
+/// Разрешение виртуальной камеры под пропорции и качество.
+/// Качество задаёт короткую сторону: 360 / 720 / 1080. Все размеры чётные (NV12).
+pub fn cam_dims(aspect: &str, quality: &str) -> (u32, u32) {
+    let short: u32 = match quality {
+        "low" => 360,
+        "high" => 1080,
+        _ => 720,
+    };
+    match aspect {
+        "4:3" => (short * 4 / 3, short),
+        "1:1" => (short, short),
+        "9:16" => (short, short * 16 / 9),
+        _ => (short * 16 / 9, short),
+    }
+}
+
+/// Качество JPEG потока телефон→сервер (0.3–0.95): низкое = быстрее, высокое = чётче.
+pub fn cam_jpeg_q(quality: &str) -> f64 {
+    match quality {
+        "low" => 0.5,
+        "high" => 0.85,
+        _ => 0.7,
+    }
 }
 
 impl Default for Settings {
@@ -43,6 +77,8 @@ impl Default for Settings {
             minimize_to_tray: true,
             auto_start_server: true,
             language: "ru".to_string(),
+            cam_aspect: "16:9".to_string(),
+            cam_quality: "medium".to_string(),
         }
     }
 }
@@ -91,21 +127,31 @@ impl Settings {
             s.minimize_to_tray = json_bool(&txt, "minimizeToTray", true);
             s.auto_start_server = json_bool(&txt, "autoStartServer", true);
             s.language = json_str(&txt, "language", "ru");
+            s.cam_aspect = json_str(&txt, "camAspect", "16:9");
+            s.cam_quality = json_str(&txt, "camQuality", "medium");
         }
         if !loc::CODES.contains(&s.language.as_str()) {
             s.language = "ru".to_string();
+        }
+        if !ASPECTS.contains(&s.cam_aspect.as_str()) {
+            s.cam_aspect = "16:9".to_string();
+        }
+        if !QUALITIES.contains(&s.cam_quality.as_str()) {
+            s.cam_quality = "medium".to_string();
         }
         s
     }
 
     pub fn save(&self, path: &std::path::Path) -> std::io::Result<()> {
         let json = format!(
-            "{{\n  \"autoStart\": {},\n  \"startMinimized\": {},\n  \"minimizeToTray\": {},\n  \"autoStartServer\": {},\n  \"language\": \"{}\"\n}}\n",
+            "{{\n  \"autoStart\": {},\n  \"startMinimized\": {},\n  \"minimizeToTray\": {},\n  \"autoStartServer\": {},\n  \"language\": \"{}\",\n  \"camAspect\": \"{}\",\n  \"camQuality\": \"{}\"\n}}\n",
             b2s(self.auto_start),
             b2s(self.start_minimized),
             b2s(self.minimize_to_tray),
             b2s(self.auto_start_server),
-            self.language
+            self.language,
+            self.cam_aspect,
+            self.cam_quality
         );
         std::fs::write(path, json)
     }

@@ -97,11 +97,22 @@ const video = $('video'), canvas = $('canvas'), ctx = canvas.getContext('2d', { 
 let ws = null, stream = null, running = false, timer = null, sentCount = 0, httpsPort = 8443;
 let encEma = 0; // EMA времени кодирования кадра (мс)
 let camW = 1280, camH = 720; // разрешение камеры из /config — кодируем не крупнее него
+let jpegQ = 0.7; // качество JPEG потока — из настроек ПК (/config)
 let clockOffset = 0; // часы сервера минус часы телефона (мс), из sync-рукопожатия
 
 fetch('/config').then(r => r.json()).then(c => {
   const [w, h] = String(c.resolution || '').split('x').map(Number);
   if (w > 0 && h > 0) { camW = w; camH = h; }
+  if (typeof c.quality === 'number' && c.quality >= 0.3 && c.quality <= 0.95) jpegQ = c.quality;
+  // разрешение захвата — автоматически не меньше разрешения камеры,
+  // чтобы сервер не масштабировать кадр вверх (options отсорты от больших к малым)
+  const shortSide = Math.min(camW, camH);
+  let pick = null;
+  for (const o of $('res').options) {
+    const [ow, oh] = o.value.split('x').map(Number);
+    if (Math.min(ow, oh) >= shortSide) pick = o.value;
+  }
+  if (pick) $('res').value = pick;
 }).catch(() => {});
 // настройки, с которых запущен поток; при изменении элементов управления
 // появляется кнопка «Сохранить настройки» (применяется без остановки передачи)
@@ -219,7 +230,7 @@ function loop() {
         });
       }
       schedule(t0);
-    }, 'image/jpeg', 0.7);
+    }, 'image/jpeg', jpegQ);
   } else {
     schedule(t0);
   }

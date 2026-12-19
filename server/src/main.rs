@@ -39,6 +39,9 @@ pub struct Config {
     pub cam_w: u32,
     pub cam_h: u32,
     pub cam_fps: f64,
+    /// Целевое качество JPEG потока телефон→сервер (0.3–0.95);
+    /// передаётся странице телефона через /config.
+    pub jpeg_q: f64,
     pub port: u16,
     pub https_port: u16,
     pub lan_ip: Option<String>,
@@ -62,6 +65,7 @@ async fn main() {
         cam_w: env_num("CAM_W", 1280u32),
         cam_h: env_num("CAM_H", 720u32),
         cam_fps: env_num("CAM_FPS", 20f64),
+        jpeg_q: env_num("CAM_JPEG_Q", 0.7f64).clamp(0.3, 0.95),
         port: env_num("PORT", HTTP_PORT),
         https_port: env_num("HTTPS_PORT", HTTPS_PORT),
         lan_ip: lanip::detect(),
@@ -81,8 +85,8 @@ async fn main() {
             *vcam.lock().unwrap() = Some(v);
             state::set_cam_active(&st, true);
             log(&format!(
-                "виртуальная камера «Phone Cam»: {}x{} @ {} fps",
-                cfg.cam_w, cfg.cam_h, cfg.cam_fps
+                "виртуальная камера «Phone Cam»: {}x{} @ {} fps (качество JPEG {:.2})",
+                cfg.cam_w, cfg.cam_h, cfg.cam_fps, cfg.jpeg_q
             ));
             log("В Discord выбирай «Phone Cam» в настройках камеры.");
         }
